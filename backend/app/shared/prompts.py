@@ -7,11 +7,14 @@
 from __future__ import annotations
 
 import re
+from contextlib import contextmanager
 from functools import lru_cache
 from pathlib import Path
 from typing import Any, Callable
 
 import yaml
+
+from app.shared.context import prompt_ref_var
 
 PROMPT_DIR = Path(__file__).resolve().parent.parent / "prompts"
 _PLACEHOLDER = re.compile(r"\{\{\s*([a-zA-Z_][a-zA-Z0-9_]*)\s*\}\}")
@@ -20,6 +23,8 @@ _PLACEHOLDER = re.compile(r"\{\{\s*([a-zA-Z_][a-zA-Z0-9_]*)\s*\}\}")
 # shared 层不得反向依赖 platform，故用注册回调反转依赖方向。
 _LoadHook = Callable[[str, str], None]
 _LOAD_HOOKS: list[_LoadHook] = []
+# W1-1：path_key → 声明的版本（_notify_hooks 顺手登记，供 prompt_scope 绑定调用上下文）
+_VERSIONS: dict[str, str] = {}
 
 
 def add_load_hook(hook: _LoadHook) -> None:
@@ -28,32 +33,57 @@ def add_load_hook(hook: _LoadHook) -> None:
 
 
 def _notify_hooks(path: Path) -> None:
-    if not _LOAD_HOOKS or not path.is_relative_to(PROMPT_DIR):
+    if not path.is_relative_to(PROMPT_DIR):
         return
     path_key = path.relative_to(PROMPT_DIR).with_suffix("").as_posix()
     try:
         version = str((yaml.safe_load(path.read_text(encoding="utf-8")) or {}).get("version", "") or "")
     except Exception:  # noqa: BLE001 - 钩子失败不回退加载
         version = ""
+    if version:
+        _VERSIONS[path_key] = version
     for hook in list(_LOAD_HOOKS):
         hook(path_key, version)
 
 
+_LEGACY_NAMES = {
+    "sales_actor": "sales/actor",
+    "sales_intent": "sales/intent",
+    "sales_strategy": "sales/strategy",
+    "service_answer": "service/answer",
+    "service_answer_stream": "service/answer_stream",
+    "service_intent": "service/intent",
+    "compliance_review": "platform/compliance_review",
+    "eval_judge": "platform/eval_judge",
+}
+
+
+def resolve_path_key(name: str) -> str:
+    """把模板名解析为 path_key（含旧别名映射，与 load_prompt 同一口径）。"""
+    if (PROMPT_DIR / f"{name}.yaml").is_file() or "/" in name:
+        return name
+    return _LEGACY_NAMES.get(name, name)
+
+
+def current_prompt_ref(name: str) -> str:
+    """已加载模板的版本引用（声明原样）；未版本化或未加载返回空串。"""
+    return _VERSIONS.get(resolve_path_key(name), "")
+
+
+@contextmanager
+def prompt_scope(name: str):
+    """绑定提示词版本到当前调用上下文（W1-1）：网关落库与日志据此归因。"""
+    token = prompt_ref_var.set(current_prompt_ref(name))
+    try:
+        yield
+    finally:
+        prompt_ref_var.reset(token)
+
+
 @lru_cache(maxsize=32)
 def load_prompt(name: str) -> dict[str, str]:
-    path = PROMPT_DIR / f"{name}.yaml"
-    if not path.is_file() and "/" not in name:
-        legacy_names = {
-            "sales_actor": "sales/actor",
-            "sales_intent": "sales/intent",
-            "sales_strategy": "sales/strategy",
-            "service_answer": "service/answer",
-            "service_answer_stream": "service/answer_stream",
-            "service_intent": "service/intent",
-            "compliance_review": "platform/compliance_review",
-            "eval_judge": "platform/eval_judge",
-        }
-        path = PROMPT_DIR / f"{legacy_names.get(name, name)}.yaml"
+    path_key = resolve_path_key(name)
+    path = PROMPT_DIR / f"{path_key}.yaml"
     if not path.is_file():
         raise FileNotFoundError(f"缺少提示词模板: {path}")
     data = yaml.safe_load(path.read_text(encoding="utf-8"))

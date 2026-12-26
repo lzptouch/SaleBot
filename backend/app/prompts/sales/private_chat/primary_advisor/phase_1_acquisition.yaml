@@ -1,3 +1,4 @@
+version: "sales/private_chat/primary_advisor/phase_1_acquisition@v1"
 advisor_action_patterns:
   hook_introduction:
     name: "Hook & Introduction"

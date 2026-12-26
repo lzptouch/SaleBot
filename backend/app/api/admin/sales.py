@@ -194,3 +194,21 @@ async def create_sales_appointment(payload: dict[str, Any], account: Account = D
 @router.get("/sales/actions/stats")
 async def sales_action_stats(account: Account = Depends(require_permission("monitor:read"))):
     return ok(await sales_actions.sales_action_stats())
+
+
+@router.get("/sales/phase-graph")
+async def sales_phase_graph(account: Account = Depends(require_permission("monitor:read"))):
+    """阶段迁移表当前状态（W1-2）：source=builtin|config、外置图与内置默认。"""
+    from app.modules.sales.guards import phase_graph_config
+
+    return ok(phase_graph_config.current_state())
+
+
+@router.put("/sales/phase-graph")
+async def sales_phase_graph_save(payload: dict[str, Any], account: Account = Depends(require_permission("config:manage"))):
+    """保存外置迁移表（W1-2）：严格校验（阶段合法、⊇ 内置默认边）后立即热刷新。"""
+    from app.modules.sales.guards import phase_graph_config
+
+    state = await phase_graph_config.save_graph(payload.get("graph"))
+    await audit(account.id, "admin", "sales.phase_graph.update", "system_config", phase_graph_config.CONFIG_KEY, after={"source": state["source"]})
+    return ok(state)

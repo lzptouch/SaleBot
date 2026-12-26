@@ -18,6 +18,7 @@ from __future__ import annotations
 from datetime import UTC, datetime
 from typing import Any
 
+from app.modules.sales.guards import phase_graph_config
 from app.modules.sales.guards.phase_flow_engine import PhaseFlowEngine
 from app.modules.sales.guards.phase_transition_guard import (
     PhaseTransitionResult,
@@ -71,6 +72,9 @@ def _build_allowed() -> dict[str, tuple[str, ...]]:
 
 ALLOWED: dict[str, tuple[str, ...]] = _build_allowed()
 
+# W1-2：登记内置默认图（phase_graph_config 已随模块导入）
+phase_graph_config.set_builtin(ALLOWED)
+
 # 高风险意图直接落在 HIGH_STAKES；其余意图按当前阶段就地推进，避免回退。
 HIGH_STAKES_INTENTS = {"complaint", "refund", "human", "legal"}
 
@@ -84,6 +88,7 @@ def normalize(phase: str | None) -> str:
 
 
 def allowed_next(phase: str | None) -> list[str]:
+    _maybe_refresh_graph()
     return list(ALLOWED[normalize(phase)])
 
 
@@ -104,6 +109,7 @@ def target_for_intent(intent: str, text: str, current: str | None = None) -> str
 
 def _shortest_next(current: str, target: str) -> str | None:
     """返回 current → target 最短合法路径上的第一步；不可达返回 None。"""
+    _maybe_refresh_graph()
     current = normalize(current)
     target = normalize(target)
     if current == target:
@@ -134,7 +140,21 @@ def next_phase(current: str | None, intent: str, text: str = "") -> tuple[str, s
 
 
 def can_transition(current: str | None, target: str) -> bool:
+    _maybe_refresh_graph()
     return normalize(target) in ALLOWED[normalize(current)]
+
+
+def _maybe_refresh_graph() -> None:
+    """TTL 过期后在运行事件循环里异步热刷新（同步上下文静默跳过）。"""
+    import asyncio
+
+    if not phase_graph_config.is_stale():
+        return
+    try:
+        loop = asyncio.get_running_loop()
+    except RuntimeError:
+        return
+    loop.create_task(phase_graph_config.reload_graph(force=True))
 
 
 def evaluate_transition(
@@ -288,3 +308,47 @@ async def history(thread_id: str, limit: int = 50) -> dict[str, Any]:
         "allowed_next": allowed_next(phase),
         "history": entries,
     }
+
+
+# ---------- W1-4 阶段停留时长统计 ----------
+
+
+def compute_dwell(phase_history: list[dict[str, Any]], now: datetime | None = None) -> dict[str, Any]:
+    """按 phase_history 计算各阶段累计停留秒数与当前阶段进入时刻。
+
+    口径：每条 history 记录的 ``target`` 阶段占用从该记录 ``at`` 到下一记录 ``at``
+    的区间；最后一条开放区间计到 ``now``（调用方按需传入会话关闭时间或当前时间）。
+    无法解析的时间戳跳过该区间（不中断整体统计）。
+    """
+    now = now or datetime.now(UTC)
+    dwell: dict[str, float] = {}
+    entered_at: dict[str, str] = {}
+    parsed: list[tuple[datetime, str]] = []
+    for entry in phase_history or []:
+        raw_at = str(entry.get("at") or "")
+        target = str(entry.get("target") or "")
+        if not target:
+            continue
+        try:
+            ts = datetime.fromisoformat(raw_at.replace("Z", "+00:00"))
+        except ValueError:
+            continue
+        parsed.append((ts, target))
+        entered_at.setdefault(target, raw_at)
+    for index, (ts, target) in enumerate(parsed):
+        end = parsed[index + 1][0] if index + 1 < len(parsed) else now
+        seconds = max(0.0, (end - ts).total_seconds())
+        dwell[target] = round(dwell.get(target, 0.0) + seconds, 3)
+    current = parsed[-1][1] if parsed else ""
+    return {
+        "dwell_seconds": dwell,
+        "current_phase": current,
+        "current_entered_at": entered_at.get(current, ""),
+        "per_phase_entered_at": entered_at,
+    }
+
+
+async def dwell_for_thread(thread_id: str, now: datetime | None = None) -> dict[str, Any]:
+    """读取会话 phase_history 并计算停留时长（管道看板数据源，W1-4）。"""
+    doc = await collection("conversations").find_one({"thread_id": thread_id}, {"phase_history": 1})
+    return compute_dwell((doc or {}).get("phase_history") or [], now=now)

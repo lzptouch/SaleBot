@@ -1,3 +1,4 @@
+version: "sales/commerce/primary_advisor/phase_6_retention@v1"
 advisor_retention_patterns:
   renewal_review:
     name: "使用回顾与续费"

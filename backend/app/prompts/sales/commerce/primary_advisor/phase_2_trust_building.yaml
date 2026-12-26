@@ -1,3 +1,4 @@
+version: "sales/commerce/primary_advisor/phase_2_trust_building@v1"
 advisor_trust_patterns:
   solution_comparison:
     name: "套餐与方案对比"

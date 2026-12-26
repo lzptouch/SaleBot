@@ -1,3 +1,4 @@
+version: "sales/private_chat/primary_advisor/phase_3_initial_conversion@v1"
 advisor_action_patterns:
   market_context:
     name: "Market Context"

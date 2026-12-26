@@ -1,3 +1,4 @@
+version: "sales/commerce/primary_advisor/phase_3_initial_conversion@v1"
 advisor_action_patterns:
   plan_confirmation:
     name: "确认套餐与下单步骤"

@@ -1,3 +1,4 @@
+version: "sales/commerce/primary_advisor/phase_4_value_expansion@v1"
 advisor_expansion_patterns:
   seat_expansion:
     name: "增购人数与版本升级"
