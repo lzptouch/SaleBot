@@ -8,7 +8,7 @@ from app.modules.mall import remind as mall_remind
 from app.modules.sales import service as sales
 from app.modules.service import delivery, handoff, help_center
 from app.modules.service.pool import pool_service
-from app.shared import scheduler
+from app.shared import outbox, scheduler
 
 
 def register_default_jobs() -> None:
@@ -31,3 +31,5 @@ def register_default_jobs() -> None:
     scheduler.register_job("mall_repurchase_remind", mall_remind.scan_repurchase_remind)
     # 每日热销榜：定时器每 30 秒跑一遍，幂等判定在 job 内部（Redis 日期键 + 库兜底）
     scheduler.register_job("hot_product_daily", mall_hot.daily_hot_products)
+    # W7-6：outbox 消费（事件转发 / 营销事件等 handler 由各域注册，见 shared.outbox.register_handler）
+    scheduler.register_job("outbox_consumer", outbox.run_outbox_consumer)

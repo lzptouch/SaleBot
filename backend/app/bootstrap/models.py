@@ -46,6 +46,7 @@ from app.modules.service.models import (
 from app.platform.audit.models import AuditLog
 from app.platform.identity.models import Account, CustomerProfile, Permission, Role, RolePermission
 from app.platform.operations.models import DashboardSnapshot, MonitorMetric, Note, SystemConfig, SystemNotice
+from app.shared.outbox import OutboxEvent
 
 __all__ = [
     'AccountBalance',
@@ -74,6 +75,7 @@ __all__ = [
     'MallUserCoupon',
     'MonitorMetric',
     'Note',
+    'OutboxEvent',
     'OfflineMessage',
     'Order',
     'OrderItem',

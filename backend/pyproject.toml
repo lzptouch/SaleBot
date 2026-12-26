@@ -38,6 +38,9 @@ testpaths = ["tests"]
 pythonpath = ["."]
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
+# 异步测试共享会话级事件循环：异步引擎连接池跨测试复用时不会被「Future attached to
+# a different loop」打断（outbox 等真实 DB 测试依赖）；各测试仍通过事务/清理保证互不污染。
+asyncio_default_test_loop_scope = "session"
 
 [[tool.uv.index]]
 url = "https://pypi.tuna.tsinghua.edu.cn/simple"

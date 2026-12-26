@@ -186,6 +186,9 @@ class Settings:
     rate_limit_enabled: bool = field(default_factory=lambda: _bool("RATE_LIMIT_ENABLED", True))
     rate_limit_per_minute: int = field(default_factory=lambda: _int("RATE_LIMIT_PER_MINUTE", 1200))
     rate_limit_login_per_minute: int = field(default_factory=lambda: _int("RATE_LIMIT_LOGIN_PER_MINUTE", 20))
+    # W7-6 outbox 原语：消费批大小与死信阈值
+    outbox_batch_size: int = field(default_factory=lambda: _int("OUTBOX_BATCH_SIZE", 50))
+    outbox_max_attempts: int = field(default_factory=lambda: _int("OUTBOX_MAX_ATTEMPTS", 5))
     rag_failure_handoff_threshold: int = field(default_factory=lambda: _int("RAG_FAILURE_HANDOFF_THRESHOLD", 2))
     prompt_isolation_enabled: bool = field(default_factory=lambda: _bool("PROMPT_ISOLATION_ENABLED", True))
     injection_tag_enabled: bool = field(default_factory=lambda: _bool("INJECTION_TAG_ENABLED", True))
