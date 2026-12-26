@@ -419,6 +419,7 @@ class Runner:
         await self.call(admin, "GET", "/admin/compliance/stats")
         await self.call(admin, "GET", "/admin/audit/logs")
         await self.call(admin, "GET", "/admin/audit/stats")
+        await self.call(admin, "GET", "/admin/platform/prompts")
         # 帮助中心 / SLA / 销售行动层 / 渠道 Widget 与邮件
         await self.call(admin, "PUT", "/admin/sla/policy", route="/admin/sla/policy", body={"first_response_minutes": 5, "handoff_resolve_minutes": 60})
         await self.call(admin, "GET", "/admin/sla/policy")

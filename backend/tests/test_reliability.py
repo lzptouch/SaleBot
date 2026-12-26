@@ -377,3 +377,108 @@ async def test_outbox_missing_handler_goes_dead_and_publish_safe_swallows():
         assert await outbox.publish_safe("ut.x", {}) is False
     finally:
         outbox.publish = original
+
+
+# ---------- W5 平台域：Prompt 版本契约 / 审计推送 / 记忆冲突语义 ----------
+
+
+def test_prompt_version_format_validation():
+    from app.schemas.common.prompt_ref import validate_version
+
+    assert validate_version("sales/actor@v3") == "sales/actor@v3"
+    assert validate_version("sales/private_chat/phase_1@v12") == "sales/private_chat/phase_1@v12"
+    for bad in ["actor@v3", "sales/actor@3", "sales/actor@v", "sales/@v1", "sales/actor@v3 extra"]:
+        with pytest.raises(ValueError):
+            validate_version(bad)
+
+
+@pytest.mark.asyncio
+async def test_prompt_registry_load_hook_and_full_scan():
+    from app.platform.agent import prompt_registry
+    from app.shared import prompts
+
+    prompt_registry.clear_registry()
+    prompts.load_prompt("sales/actor")  # 触发加载钩子
+    ref = prompt_registry.get("sales/actor")
+    assert ref is not None and ref.versioned is False and ref.domain == "sales"  # 现有 YAML 未声明版本
+
+    data = prompt_registry.list_prompts()
+    assert data["total"] >= 20 and data["versioned"] == 0  # 全部为未版本化（W1 补齐）
+    assert any(p["ref"] == "sales/actor" for p in data["prompts"])
+
+
+@pytest.mark.asyncio
+async def test_prompt_load_fails_on_invalid_version(tmp_path, monkeypatch):
+    from app.platform.agent import prompt_registry
+    from app.shared import prompts
+
+    bad = prompts.PROMPT_DIR / "ut_bad_version.yaml"
+    bad.write_text("version: bad-format\nsystem_prompt: x\n", encoding="utf-8")
+    prompt_registry.clear_registry()
+    try:
+        with pytest.raises(ValueError):
+            prompts.load_prompt("ut_bad_version")
+    finally:
+        bad.unlink()
+        prompts.load_prompt.cache_clear()
+        prompt_registry.clear_registry()
+
+
+@pytest.mark.asyncio
+async def test_audit_write_publishes_outbox_and_forward_handler(monkeypatch):
+    from app.platform.audit import service as audit_service
+    from app.shared import outbox
+
+    # 写入审计 → outbox 旁路事件 → 消费（无 sinks 时 handler 空成功）
+    await audit_service.audit("ut_actor", "admin", "ut.action", "resource", resource_id="r1", trace_id="t1")
+    stats = await outbox.run_outbox_consumer()
+    assert stats["done"] >= 1
+
+    # 有 sink：成功路径
+    calls: list[tuple[str, dict]] = []
+    monkeypatch.setattr(audit_service, "get_sinks", lambda: ["http://siem.local/ingest"])
+
+    async def fake_post(url, payload):
+        calls.append((url, payload))
+
+    monkeypatch.setattr(audit_service, "_post_sink", fake_post)
+    await audit_service.forward_audit_event({"audit_id": 1})
+    assert calls and calls[0][0] == "http://siem.local/ingest"
+
+    # sink 失败：抛错交由 outbox 退避重试
+    async def failing_post(_url, _payload):
+        raise ConnectionError("sink down")
+
+    monkeypatch.setattr(audit_service, "_post_sink", failing_post)
+    with pytest.raises(ConnectionError):
+        await audit_service.forward_audit_event({"audit_id": 2})
+
+
+@pytest.mark.asyncio
+async def test_fact_conflict_semantics_version_chain():
+    from app.platform.memory.components.fact_store import FactOperation, FactStatus, get_fact_store
+
+    store = get_fact_store()
+    fans_id = f"ut-conflict-{time.time_ns()}"
+    base = {"persona_id": "per_advocate", "fans_id": fans_id, "fact_key": "budget"}
+
+    e1 = await store.apply(FactOperation.ADD, **base, fact_value="5000", confidence=0.6)
+    assert e1.version == 1 and e1.status == FactStatus.ACTIVE
+
+    e2 = await store.apply(FactOperation.UPDATE, **base, fact_value="8000", confidence=0.5)
+    assert e2.version == 2 and e2.fact_value == "8000" and e2.confidence == 0.6  # R2 置信度取 max
+
+    e3 = await store.apply(FactOperation.ADD, **base, fact_value="8000", confidence=0.7)
+    assert e3.version == 3 and e3.mention_count == 2 and e3.confidence == 0.7  # R3 同值提及累积
+
+    chain = await store.history(**base)
+    assert [e.version for e in chain] == [1, 2, 3]
+    assert chain[0].status == FactStatus.SUPERSEDED and chain[0].superseded_by == e2.fact_id  # R1 取代链
+    assert chain[1].superseded_by == e3.fact_id
+
+    active = await store.get_active("per_advocate", fans_id)
+    assert [(e.fact_key, e.fact_value) for e in active] == [("budget", "8000")]  # R5 活跃读
+
+    e4 = await store.apply(FactOperation.DELETE, **base)
+    assert e4.status == FactStatus.RETRACTED  # R4 显式撤回，不产生新版本
+    assert [e for e in await store.get_active("per_advocate", fans_id) if e.fact_key == "budget"] == []

@@ -73,6 +73,7 @@
 | 14 | [前端四端架构与共享包设计](./knowledge/14-frontend-shared-packages.md) | npm workspaces、轻量 Hook 状态、API/WS 客户端与生产串端风险 |
 | 15 | [测试策略与冒烟验收体系](./knowledge/15-testing-and-smoke.md) | 单元替身、全路由冒烟、WS 冒烟与 Playwright 四端协同 |
 | 16 | [图像识别流水线与内容键幂等](./knowledge/16-vision-pipeline-idempotency.md) | 内容寻址、多图平均指纹、单飞、共享 deadline 与防脏闸门 |
+| 17 | [记忆冲突合并与事实版本链](./knowledge/17-memory-conflict-merging.md) | append-only 取代链、置信度 max 合并、同值提及累积与显式撤回语义 |
 
 ---
 

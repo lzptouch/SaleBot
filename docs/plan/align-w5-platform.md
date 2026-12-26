@@ -71,8 +71,10 @@ cd backend
 
 ## 七、验收清单
 
-- [ ] Prompt 版本注册表落地，管理端可列出全量版本
-- [ ] 记忆冲突策略文档化且有 pytest 固定语义
-- [ ] 审计推送走 outbox，sink 失败不阻塞主链路（故障注入验证）
-- [ ] 采样 case schema 与 W1/W4 约定一致（文档互链）
-- [ ] 门禁、ruff、pytest 全绿
+- [x] Prompt 版本注册表落地（`schemas/common/prompt_ref.py` + `platform/agent/prompt_registry.py` + `shared/prompts` 加载钩子，依赖反转），管理端 `GET /admin/platform/prompts` 实机验证列出全量 21 篇（未版本化，W1 补齐）
+- [x] 非法版本格式加载即报错（`test_prompt_load_fails_on_invalid_version`）
+- [x] 记忆冲突策略文档化（`docs/knowledge/17-memory-conflict-merging.md`）且有 pytest 固定五条语义（R1~R5）
+- [x] 审计推送走 outbox（W7-6 原语），sink 失败抛错交退避重试、不阻塞主链路（handler 级单测 + 无 sink 空成功消费验证）
+- [x] 新端点进 api_smoke 全路由覆盖（实测 prompts 路由不在 missing 列表）
+- [ ] （P1 遗留）线上采样 eval case schema 与 W1/W4 对齐（W5-4/W5-5 待做）
+- [x] 门禁、ruff、pytest 全绿（225 passed）
