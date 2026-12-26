@@ -2,13 +2,14 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
 import time
 
 import httpx
 import websockets
 
-BASE = "http://127.0.0.1:8100"
-WS = "ws://127.0.0.1:8100/ws"
+BASE = os.getenv("SMOKE_BASE", "http://127.0.0.1:8100")
+WS = os.getenv("SMOKE_WS", "ws://127.0.0.1:8100/ws")
 
 
 async def login(identifier: str, password: str) -> httpx.AsyncClient:

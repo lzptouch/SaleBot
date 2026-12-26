@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
@@ -25,12 +26,16 @@ from app.modules.service import help_center
 from app.modules.vision.service import startup_check as image_startup_check
 from app.platform.identity.auth import ROLE_PERMISSIONS
 from app.platform.memory import ensure_indexes as ensure_memory_indexes
-from app.shared import deferred, scheduler
+from app.shared import deferred, executor, scheduler
+from app.shared.cancellation import CancelPolicy, cancel_all
 from app.shared.config import settings
 from app.shared.db import Base, SessionLocal, engine
 from app.shared.llm import close_gateway
 from app.shared.rag import close_rag_client
 from app.shared.retention import ensure_retention_ttl_indexes
+from app.shared.ws import manager, ws_event
+
+logger = logging.getLogger("salebot.lifecycle")
 
 
 async def seed_base() -> None:
@@ -105,13 +110,21 @@ async def lifespan(app: FastAPI):
     register_default_jobs()
     register_default_purge_handlers()
     stop = asyncio.Event()
-    task = scheduler.start(stop) if settings.scheduler_enabled else None
+    # W7-1：调度循环经执行器抽象驱动，保持既有周期与异常隔离语义
+    exec_impl = executor.create_executor(scheduler.snapshot_jobs, float(settings.scheduler_interval)) if settings.scheduler_enabled else None
+    task = asyncio.create_task(exec_impl.run_forever(stop), name="salebot-scheduler") if exec_impl else None
     try:
         yield
     finally:
         stop.set()
+        # W7-2 优雅停机：先通知在线 WS 客户端，再按 grace 等待 in-flight 调度任务，
+        # 最后按固定顺序关闭组件（组件关闭顺序即依赖关闭顺序）。
+        try:
+            await manager.broadcast(ws_event("system.shutdown", data={"grace_seconds": settings.shutdown_grace_seconds}))
+        except Exception as exc:  # noqa: BLE001 - 停机通知失败不阻断后续清理
+            logger.warning("shutdown broadcast failed: %s", exc)
         if task:
-            await task
+            await cancel_all([task], CancelPolicy(drain=0.0, grace=float(settings.shutdown_grace_seconds)))
         await deferred.drain(settings.image.shutdown_drain_sec)
         await close_gateway()
         await close_rag_client()

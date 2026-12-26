@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import time
 
 import pytest
+from starlette.requests import Request
 
 from app.modules.sales.phase import ALLOWED
 from app.shared import generation_guard
@@ -128,3 +130,162 @@ def test_allowed_transitions_derived_from_single_source():
     normal_edges = {(s.value, d.value) for s, d in VALID_TRANSITIONS if d.value not in {"RETENTION", "HIGH_STAKES"}}
     derived_edges = {(src, dst) for src, dsts in ALLOWED.items() for dst in dsts if dst not in {"RETENTION", "HIGH_STAKES"}}
     assert derived_edges == normal_edges
+
+
+# ---------- W7 基础设施：执行器抽象 / 全局限流 / 模态指标 / 分层探针 ----------
+
+
+@pytest.mark.asyncio
+async def test_executor_isolates_step_failures_and_snapshot_restores():
+    from app.shared import executor, scheduler
+
+    captured = scheduler.snapshot_jobs()
+    async def boom():
+        raise RuntimeError("w7 boom")
+
+    async def fine():
+        return "ok"
+
+    try:
+        scheduler.clear_jobs()
+        scheduler.register_job("w7_boom", boom)
+        scheduler.register_job("w7_fine", fine)
+        exec_impl = executor.InProcessExecutor(scheduler.snapshot_jobs, 30)
+        result = await exec_impl.run_once()
+        assert result["w7_fine"] == "ok"
+        assert "error" in result["w7_boom"]
+        names = [name for name, _ in scheduler.snapshot_jobs()]
+        assert names == ["w7_boom", "w7_fine"]
+    finally:
+        scheduler.clear_jobs()
+        for name, func in captured:
+            scheduler.register_job(name, func)
+
+
+@pytest.mark.asyncio
+async def test_executor_run_forever_stops_promptly_on_stop_event():
+    from app.shared.executor import InProcessExecutor
+
+    exec_impl = InProcessExecutor(lambda: [], 5)
+    stop = asyncio.Event()
+    task = asyncio.create_task(exec_impl.run_forever(stop))
+    stop.set()
+    await asyncio.wait_for(task, timeout=2)
+
+
+class FakeRateRedis:
+    def __init__(self, fail: bool = False):
+        self.store: dict[str, int] = {}
+        self.fail = fail
+
+    async def incr(self, key: str) -> int:
+        if self.fail:
+            raise ConnectionError("redis down")
+        self.store[key] = self.store.get(key, 0) + 1
+        return self.store[key]
+
+    async def expire(self, key: str, seconds: int) -> bool:
+        return True
+
+
+def _http_request(path: str, cookies: dict[str, str] | None = None) -> Request:
+    headers = [(b"cookie", "; ".join(f"{k}={v}" for k, v in cookies.items()).encode())] if cookies else []
+    scope = {
+        "type": "http",
+        "method": "GET",
+        "path": path,
+        "headers": headers,
+        "query_string": b"",
+        "client": ("127.0.0.1", 1234),
+        "scheme": "http",
+        "server": ("testserver", 80),
+    }
+    return Request(scope)
+
+
+@pytest.mark.asyncio
+async def test_rate_limit_window_and_429_headers(monkeypatch):
+    from starlette.responses import PlainTextResponse
+
+    from app.shared import metrics as metrics_mod
+    from app.shared import ratelimit
+
+    monkeypatch.setattr(ratelimit, "redis_client", FakeRateRedis())
+    middleware = ratelimit.RateLimitMiddleware(app=None)
+
+    async def call_next(_request):
+        return PlainTextResponse("ok")
+
+    # 登录端点规则：默认 20/分钟，第 21 次 429
+    last = None
+    for _ in range(21):
+        last = await middleware.dispatch(_http_request("/api/v1/auth/login"), call_next)
+    assert last.status_code == 429
+    assert last.headers["X-RateLimit-Limit"] == "20"
+    assert last.headers["X-RateLimit-Remaining"] == "0"
+    body = json.loads(bytes(last.body))
+    assert body["code"] == "RATE_LIMITED"
+    assert metrics_mod.registry.counter_value("salebot_http_rate_limited_total", {"rule": "/api/v1/auth/login"}) == 1
+
+    # 放行响应带剩余配额头；会话 Cookie 作为客户端标识
+    allowed = await middleware.dispatch(_http_request("/api/v1/user/sales/threads", {"salebot_sid": "s1"}), call_next)
+    assert allowed.status_code == 200
+    assert allowed.headers["X-RateLimit-Remaining"] == "1199"
+
+
+@pytest.mark.asyncio
+async def test_rate_limit_exempt_paths_and_redis_degradation(monkeypatch):
+    from starlette.responses import PlainTextResponse
+
+    from app.shared import metrics as metrics_mod
+    from app.shared import ratelimit
+
+    fake = FakeRateRedis()
+    monkeypatch.setattr(ratelimit, "redis_client", fake)
+
+    async def call_next(_request):
+        return PlainTextResponse("ok")
+
+    middleware = ratelimit.RateLimitMiddleware(app=None)
+    # 探针路径豁免：不计数
+    resp = await middleware.dispatch(_http_request("/readyz"), call_next)
+    assert resp.status_code == 200 and fake.store == {}
+
+    # Redis 故障：放行 + 降级告警计数
+    before = metrics_mod.registry.counter_value("salebot_ratelimit_degraded_total")
+    monkeypatch.setattr(ratelimit, "redis_client", FakeRateRedis(fail=True))
+    resp = await middleware.dispatch(_http_request("/api/v1/auth/login"), call_next)
+    assert resp.status_code == 200
+    assert metrics_mod.registry.counter_value("salebot_ratelimit_degraded_total") == before + 1
+
+
+@pytest.mark.asyncio
+async def test_gateway_record_marks_modality():
+    from app.shared import metrics as metrics_mod
+    from app.shared.llm import LLMGateway, LLMResult
+
+    spec = ProviderSpec(name="pv", kind=ProviderKind.OPENAI, base_url="http://x", model="m", scenes=("vision_ocr",), timeout=1)
+    gw = LLMGateway(providers=[spec])
+    await gw._record(spec, "vision_ocr", LLMResult("t", "pv", "m", 10, 5, 12.0), True, modality="vision")
+    assert metrics_mod.registry.counter_value(
+        "salebot_llm_requests_total", {"provider": "pv", "scene": "vision_ocr", "status": "ok", "modality": "vision"}
+    ) == 1
+    assert metrics_mod.registry.counter_value(
+        "salebot_llm_tokens_total", {"provider": "pv", "direction": "input", "modality": "vision"}
+    ) == 10
+    # 缺省模态为 text
+    await gw._record(spec, "intent", LLMResult("t", "pv", "m", 1, 1, 1.0), True)
+    assert metrics_mod.registry.counter_value(
+        "salebot_llm_requests_total", {"provider": "pv", "scene": "intent", "status": "ok", "modality": "text"}
+    ) == 1
+
+
+@pytest.mark.asyncio
+async def test_probe_aliases_match_canonical_handlers():
+    from app.api import system as system_api
+
+    assert await system_api.livez() == await system_api.live()
+    ready_resp, readyz_resp = await system_api.ready(), await system_api.readyz()
+    assert ready_resp.status_code == readyz_resp.status_code
+    health, healthz = await system_api.health(), await system_api.healthz()
+    assert health["data"]["service"] == healthz["data"]["service"]
