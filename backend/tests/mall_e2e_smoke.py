@@ -7,12 +7,13 @@
 from __future__ import annotations
 
 import json
+import os
 import sys
 import urllib.error
 import urllib.request
 import uuid
 
-BASE = "http://127.0.0.1:8100"
+BASE = os.getenv("SMOKE_BASE", "http://127.0.0.1:8100")
 FAILURES: list[str] = []
 STEPS = 0
 

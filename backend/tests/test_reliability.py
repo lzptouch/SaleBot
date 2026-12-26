@@ -311,7 +311,11 @@ async def test_outbox_publish_dedup_consume_done():
         seen.append(payload)
 
     outbox.register_handler("ut.event", _collect)
-    stats = await outbox.run_outbox_consumer()
+    # 开发库可能积压历史 pending 事件：用大批量消费并循环至本事件被处理
+    for _ in range(10):
+        stats = await outbox.run_outbox_consumer(batch_size=500)
+        if any(p.get("a") == 1 for p in seen):
+            break
     assert stats["done"] >= 1 and any(p.get("a") == 1 for p in seen)
     outbox._HANDLERS.pop("ut.event", None)
 
@@ -331,7 +335,10 @@ async def test_outbox_retry_backoff_and_dead_letter():
         raise RuntimeError("sink down")
 
     outbox.register_handler("ut.fail", failing)
-    stats = await outbox.run_outbox_consumer()
+    for _ in range(10):
+        stats = await outbox.run_outbox_consumer(batch_size=500)
+        if stats["retry"] >= 1:
+            break
     assert stats["retry"] >= 1
 
     # 直接把 attempts 顶到阈值上限，下一轮消费应置 dead
@@ -342,7 +349,10 @@ async def test_outbox_retry_backoff_and_dead_letter():
             .values(attempts=settings.outbox_max_attempts - 1, next_retry_at=datetime.now(UTC).replace(tzinfo=None))
         )
         await db.commit()
-    stats = await outbox.run_outbox_consumer()
+    for _ in range(10):
+        stats = await outbox.run_outbox_consumer(batch_size=500)
+        if stats["dead"] >= 1:
+            break
     assert stats["dead"] >= 1
 
     # 死信人工重放 → pending
@@ -362,7 +372,10 @@ async def test_outbox_missing_handler_goes_dead_and_publish_safe_swallows():
 
     key = f"ut-nohandler-{time.time_ns()}"
     await outbox.publish("ut.unknown", {}, dedup_key=key)
-    stats = await outbox.run_outbox_consumer()
+    for _ in range(10):
+        stats = await outbox.run_outbox_consumer(batch_size=500)
+        if stats["no_handler"] >= 1:
+            break
     assert stats["no_handler"] >= 1
 
     async with SessionLocal() as db:
@@ -656,8 +669,15 @@ async def test_phase_graph_externalized_hot_reload():
 
     builtin = {src: list(dsts) for src, dsts in phase_graph_config.builtin_graph().items()}
     try:
-        # 初始：无配置 → 内置默认，非法跳转仍被拦截
+        # 清掉遗留外置配置（如实测冒烟写入的），确保从内置默认起步
+        async with SessionLocal() as db:
+            row = await db.get(SystemConfig, phase_graph_config.CONFIG_KEY)
+            if row is not None:
+                await db.delete(row)
+            await db.commit()
         await phase_graph_config.reload_graph(force=True)
+
+        # 初始：无配置 → 内置默认，非法跳转仍被拦截
         assert phase_graph_config.current_state()["source"] == "builtin"
         assert not phase.can_transition("ACQUISITION", "RETENTION")
 
@@ -710,3 +730,114 @@ def test_phase_dwell_computation_from_history():
     broken = compute_dwell([{"target": "X", "at": "not-a-time"}, {"target": "RETENTION", "at": t0.isoformat()}], now=now)
     assert broken["dwell_seconds"] == {"RETENTION": (now - t0).total_seconds()}
     assert compute_dwell([], now=now)["current_phase"] == ""
+
+
+# ---------- W3 商城域：营销 outbox 事件驱动 / 检索两阶段 ----------
+
+
+async def _push_recorder(store: list[dict]):
+    """构造记录触达的假 notify.push_user_message。"""
+
+    async def fake_push(account_id, **kwargs):
+        store.append({"account_id": account_id, **kwargs})
+        return True
+
+    return fake_push
+
+
+@pytest.mark.asyncio
+async def test_mall_marketing_event_publish_consume_and_dedup(monkeypatch):
+    from app.modules.mall import remind
+    from app.shared import outbox
+
+    pushed: list[dict] = []
+    monkeypatch.setattr(remind.notify, "push_user_message", await _push_recorder(pushed))
+
+    # 复购事件：立即到点 → 消费触达（复购无复验，直接投递）
+    key = f"repurchase-ut-{time.time_ns()}"
+    await outbox.publish(
+        remind.EVENT_REPURCHASE_REMIND,
+        {"order_id": "o1", "account_id": "acc_ut", "order_no": "NO123"},
+        dedup_key=key,
+    )
+    for _ in range(10):
+        stats = await outbox.run_outbox_consumer(batch_size=500)
+        if pushed:
+            break
+    assert stats["done"] >= 1
+    assert any(p["kind"] == "repurchase_remind" and p["account_id"] == "acc_ut" for p in pushed)
+
+    # dedup：同键重复发布被忽略
+    assert await outbox.publish(remind.EVENT_REPURCHASE_REMIND, {"order_id": "o1"}, dedup_key=key) is False
+
+
+@pytest.mark.asyncio
+async def test_mall_cart_remind_delay_and_reverify(monkeypatch):
+    from sqlalchemy import update as sql_update
+
+    from app.bootstrap.models import CartItem
+    from app.modules.mall import remind
+    from app.shared import outbox
+    from app.shared.db import SessionLocal, gen_id, utcnow
+
+    pushed: list[dict] = []
+    monkeypatch.setattr(remind.notify, "push_user_message", await _push_recorder(pushed))
+
+    async def make_due(key: str) -> None:
+        async with SessionLocal() as db:
+            await db.execute(sql_update(outbox.OutboxEvent).where(outbox.OutboxEvent.dedup_key == key).values(next_retry_at=utcnow() - timedelta(seconds=1)))
+            await db.commit()
+
+    account_id = f"acc_cart_ut_{time.time_ns()}"
+    key = f"cart-ut-{time.time_ns()}"
+    # 延迟 30 分钟发布：未到点不可消费（消费轮只可能消化其他历史事件，绝不能触达本条）
+    await outbox.publish(remind.EVENT_CART_REMIND, {"account_id": account_id, "date_key": "20990101"}, dedup_key=key, delay_seconds=1800)
+    await outbox.run_outbox_consumer(batch_size=500)
+    assert not pushed
+
+    # 人为到点 + 无选中商品 → 复验失败，消化但不触达
+    await make_due(key)
+    for _ in range(10):
+        stats = await outbox.run_outbox_consumer(batch_size=500)
+        if stats["done"] >= 1:
+            break
+    assert stats["done"] >= 1 and not pushed
+
+    # 有选中且静置 60 分钟的商品 → 到点触达
+    async with SessionLocal() as db:
+        db.add(CartItem(id=gen_id("ci"), account_id=account_id, product_id="p_ut", sku_id="sku_ut", quantity=1, selected=True, added_price=1, updated_at=utcnow() - timedelta(minutes=60)))
+        await db.commit()
+    key2 = f"cart-ut2-{time.time_ns()}"
+    await outbox.publish(remind.EVENT_CART_REMIND, {"account_id": account_id, "date_key": "20990102"}, dedup_key=key2)
+    await make_due(key2)
+    for _ in range(10):
+        stats = await outbox.run_outbox_consumer(batch_size=500)
+        if any(p["kind"] == "cart_remind" and p["account_id"] == account_id for p in pushed):
+            break
+    assert stats["done"] >= 1
+    assert any(p["kind"] == "cart_remind" and p["account_id"] == account_id for p in pushed)
+
+    # 兜底开关：默认事件驱动，扫描任务直接跳过
+    from app.shared.config import settings
+
+    assert settings.mall_marketing_fallback_scan is False
+    result = await remind.scan_cart_remind()
+    assert result["skipped_event_driven"] is True
+
+
+@pytest.mark.asyncio
+async def test_mall_search_two_stage_rank_seam(monkeypatch):
+    from app.modules.mall import search
+
+    cards = [{"id": "a", "title": "A"}, {"id": "b", "title": "B"}, {"id": "c", "title": "C"}]
+
+    async def fake_recall(query, *, category_id="", limit=4):
+        return cards
+
+    async def reverse_rank(query, ranked, *, limit=4):
+        return list(reversed(ranked))[:limit]
+
+    monkeypatch.setattr(search, "recall", fake_recall)
+    monkeypatch.setattr(search, "rank", reverse_rank)
+    result = await search.search_products("键盘")
+    assert [c["id"] for c in result] == ["c", "b", "a"]  # rank 接缝生效，调用方无感

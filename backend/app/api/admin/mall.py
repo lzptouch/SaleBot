@@ -576,3 +576,42 @@ async def admin_remove_seckill_item(item_id: str, account: Account = Depends(req
     result = await seckill.remove_item(item_id)
     await audit(account.id, account.primary_role, "mall.seckill.item.delete", "mall_seckill_item", item_id, after=result)
     return ok(result)
+
+
+@router.get("/marketing/events")
+async def marketing_events(
+    status: str = "",
+    limit: int = 50,
+    account: Account = Depends(require_permission("mall:product.manage")),
+):
+    """营销事件 outbox 可观测（W3-3）：pending/done/dead 三态 + 重试次数 + 死信原因。"""
+    from sqlalchemy import select
+
+    from app.modules.mall.remind import MARKETING_EVENTS
+    from app.shared.outbox import OutboxEvent
+
+    limit = max(1, min(200, limit))
+    async with SessionLocal() as db:
+        stmt = (
+            select(OutboxEvent)
+            .where(OutboxEvent.event_type.in_(MARKETING_EVENTS))
+            .order_by(OutboxEvent.id.desc())
+            .limit(500)
+        )
+        if status in {"pending", "done", "dead"}:
+            stmt = stmt.where(OutboxEvent.status == status)
+        rows = (await db.execute(stmt)).scalars().all()
+    events = [
+        {
+            "id": row.id,
+            "type": row.event_type,
+            "dedup_key": row.dedup_key,
+            "status": row.status,
+            "attempts": int(row.attempts or 0),
+            "next_retry_at": row.next_retry_at.isoformat() if row.next_retry_at else "",
+            "last_error": row.last_error,
+            "payload_summary": {k: str(v)[:64] for k, v in (row.payload or {}).items()},
+        }
+        for row in rows
+    ]
+    return ok({"events": events[:limit], "total": len(events)})
