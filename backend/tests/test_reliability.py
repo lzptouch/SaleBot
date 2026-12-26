@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 import time
+from datetime import UTC, datetime
 
 import pytest
 from starlette.requests import Request
@@ -289,3 +290,90 @@ async def test_probe_aliases_match_canonical_handlers():
     assert ready_resp.status_code == readyz_resp.status_code
     health, healthz = await system_api.health(), await system_api.healthz()
     assert health["data"]["service"] == healthz["data"]["service"]
+
+
+# ---------- W7-6 outbox 原语 ----------
+
+
+@pytest.mark.asyncio
+async def test_outbox_publish_dedup_consume_done():
+    from app.shared import outbox
+
+    key = f"ut-{time.time_ns()}"
+    assert await outbox.publish("ut.event", {"a": 1}, dedup_key=key) is True
+    assert await outbox.publish("ut.event", {"a": 2}, dedup_key=key) is False  # 幂等忽略
+    events = await outbox.claim_batch(batch_size=10)
+    assert [e for e in events if e.dedup_key == key]
+
+    seen: list[dict] = []
+
+    async def _collect(payload):
+        seen.append(payload)
+
+    outbox.register_handler("ut.event", _collect)
+    stats = await outbox.run_outbox_consumer()
+    assert stats["done"] >= 1 and any(p.get("a") == 1 for p in seen)
+    outbox._HANDLERS.pop("ut.event", None)
+
+
+@pytest.mark.asyncio
+async def test_outbox_retry_backoff_and_dead_letter():
+    from sqlalchemy import update as sql_update
+
+    from app.shared import outbox
+    from app.shared.config import settings
+    from app.shared.db import SessionLocal
+
+    key = f"ut-dead-{time.time_ns()}"
+    await outbox.publish("ut.fail", {"x": 1}, dedup_key=key)
+
+    async def failing(_payload):
+        raise RuntimeError("sink down")
+
+    outbox.register_handler("ut.fail", failing)
+    stats = await outbox.run_outbox_consumer()
+    assert stats["retry"] >= 1
+
+    # 直接把 attempts 顶到阈值上限，下一轮消费应置 dead
+    async with SessionLocal() as db:
+        await db.execute(
+            sql_update(outbox.OutboxEvent)
+            .where(outbox.OutboxEvent.dedup_key == key)
+            .values(attempts=settings.outbox_max_attempts - 1, next_retry_at=datetime.now(UTC).replace(tzinfo=None))
+        )
+        await db.commit()
+    stats = await outbox.run_outbox_consumer()
+    assert stats["dead"] >= 1
+
+    # 死信人工重放 → pending
+    assert await outbox.replay_dead(dedup_key_prefix=key) == 1
+    async with SessionLocal() as db:
+        await db.execute(sql_update(outbox.OutboxEvent).where(outbox.OutboxEvent.dedup_key == key).values(status="dead"))
+        await db.commit()
+    outbox._HANDLERS.pop("ut.fail", None)
+
+
+@pytest.mark.asyncio
+async def test_outbox_missing_handler_goes_dead_and_publish_safe_swallows():
+    from sqlalchemy import update as sql_update
+
+    from app.shared import outbox
+    from app.shared.db import SessionLocal
+
+    key = f"ut-nohandler-{time.time_ns()}"
+    await outbox.publish("ut.unknown", {}, dedup_key=key)
+    stats = await outbox.run_outbox_consumer()
+    assert stats["no_handler"] >= 1
+
+    async with SessionLocal() as db:
+        await db.execute(sql_update(outbox.OutboxEvent).where(outbox.OutboxEvent.dedup_key == key).values(status="dead"))
+
+    async def broken_publish(*_a, **_k):
+        raise ConnectionError("db down")
+
+    original = outbox.publish
+    outbox.publish = broken_publish
+    try:
+        assert await outbox.publish_safe("ut.x", {}) is False
+    finally:
+        outbox.publish = original
