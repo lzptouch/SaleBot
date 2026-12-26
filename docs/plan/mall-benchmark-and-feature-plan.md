@@ -3,7 +3,7 @@
 > **文档性质**：需求分析与实施计划（**全部 15 项功能已于 2026-12-24 落地并通过测试**：P0 = F1 客服商城工具、F2 检索式推荐、F3 对话式下单、F4 商品评价；P1 = F5 秒杀、F6 收藏足迹、F7 积分、F12 看板增强、F13 营销自动化；P2 = F8 部分退款、F14 会话 AI 质检、F15 检索后端开关；P3 = F9 库存预占、F10 支付网关适配层、F11 物流轨迹。分析基线为 2026-12-24 代码树）
 > **事实基准**：`backend/app/modules/mall`（13 模块）、`backend/app/modules/sales`（7 节点图 + 六阶段机）、`backend/app/modules/service`（8 节点图 + 人工协同）、`backend/app/api`（用户/客服/管理端路由）、四端 React 前端
 > **表达纪律**：正文只写模块名、组件名、类/函数符号与稳定契约（接口 URL、配置键、表名、字段名、枚举值、WS 事件名），不写源码文件路径与行号。未来新增的 Python 一律以「模块名」描述（如 `modules/mall/seckill`），不虚构源码路径。
-> **关联现状文档**：[18-商城域](../analysis/18-商城域.md)、[04-会话编排与主链路](../analysis/04-会话编排与主链路.md)、[05-销售阶段机](../analysis/05-销售阶段机.md)、[09-人机协同与运营闭环](../analysis/09-人机协同与运营闭环.md)、[商城丰富化与三类消息中心-分析与实施计划](./商城丰富化与三类消息中心-分析与实施计划.md)
+> **关联现状文档**：[18-商城域](../analysis/18-mall-domain.md)、[04-会话编排与主链路](../analysis/04-conversation-orchestration.md)、[05-销售阶段机](../analysis/05-sales-phase-machine.md)、[09-人机协同与运营闭环](../analysis/09-human-ai-collaboration.md)、[商城丰富化与三类消息中心-分析与实施计划](./mall-enrichment-and-message-centers.md)
 
 ---
 

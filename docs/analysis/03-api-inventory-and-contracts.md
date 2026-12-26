@@ -12,7 +12,7 @@
 <!-- doc-status:end -->
 
 > **本篇定位**：登记 293 个 OpenAPI 路径、352 个 HTTP 操作、1 个 WebSocket 通道的鉴权边界、统一响应信封、错误码与实时帧协议，并逐模块给出端点与依赖。
-> **事实基准**：2026-12-19 通过 AST 与 FastAPI `app.openapi()` 双重核对，并按 `api/*.py` 逐路由阅读。规模数字见 [00-总览与事实基线](./00-总览与事实基线.md)。
+> **事实基准**：2026-12-19 通过 AST 与 FastAPI `app.openapi()` 双重核对，并按 `api/*.py` 逐路由阅读。规模数字见 [00-总览与事实基线](./00-overview-and-baseline.md)。
 
 ---
 
@@ -188,7 +188,7 @@ pie showData
 | 工单与 CSAT（8） | `GET/POST /tickets`、`sla-breaches`、详情/更新/分派/评论、`csat/summary|responses|agents/stats` | SLA 只查询不告警 |
 | 公告（3） | `GET/POST /notices`、`revoke` | 广播 `notice` |
 | 知识库（15） | 文档列表/上传/文件上传/详情/内容/重解析/摄入任务/重试/图谱构建与状态/统计/以文搜图/删除/健康/检索 | 全部捕获 `ExternalRagError` 并映射 501/503/502/404 |
-| 评测（8） | `POST /eval/judge`、`results/scenes/cases/history`、`POST /eval/cases`、`PUT /eval/cases/{id}`、`POST /eval/runs`、`GET /eval/runs/{id}` | 批量运行口径见 [10 篇](./10-评测与质量.md) |
+| 评测（8） | `POST /eval/judge`、`results/scenes/cases/history`、`POST /eval/cases`、`PUT /eval/cases/{id}`、`POST /eval/runs`、`GET /eval/runs/{id}` | 批量运行口径见 [10 篇](./10-evaluation-and-quality.md) |
 | 合规（6） | `POST /compliance/reviews`、`/sync`、列表/详情/统计/规则 | 两个 POST 实现相同 |
 | 审计与隐私（4） | `GET /audit/logs|stats`、`GET /privacy/export`、`POST /privacy/erase` | 擦除范围有限 |
 | 配置与监控（12） | `GET/PUT /configs`、`monitor/dashboard|online-agents|sessions`、`monitor/sessions/{id}/messages` | 配置值展示时敏感项打码 |

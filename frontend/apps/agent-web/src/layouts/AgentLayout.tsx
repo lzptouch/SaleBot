@@ -4,7 +4,7 @@ import { AppShell, Badge, type NavSection } from "@salebot/ui";
 import { useAuth } from "@salebot/auth";
 import { api } from "@salebot/api-client";
 import { SaleBotSocket, type WsStatus } from "@salebot/ws-client";
-import { AssignmentDialog } from "../components/AssignmentDialog";
+import { AssignmentDialog } from "../shared/AssignmentDialog";
 
 const SECTIONS: NavSection[] = [
   {

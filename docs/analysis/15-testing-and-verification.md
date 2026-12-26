@@ -114,7 +114,7 @@ flowchart TB
 | `check_doc_links.py` | `docs/**/*.md` 相对链接无死链（校验 194 个相对链接） | CI |
 | `doc_code_scan.py` | 文档提到的代码路径存在 + `IMAGE_*` 配置项均已定义 | CI |
 | `check_layout_spec.py` | 分层规范：`shared/schemas` 不依赖业务层、模块间不越界、禁 `except: pass` | CI |
-| `doc_status_sync.py` | `analysis/` 与 `知识点/` 顶部状态块与 README 状态矩阵同步 | CI |
+| `doc_status_sync.py` | `analysis/` 与 `knowledge/` 顶部状态块与 README 状态矩阵同步 | CI |
 | `check_eval_set.py` | 评测集 SHA-256 与清单一致、ID 唯一、场景合法、条数达标 | CI（本次接入） |
 | `check_module_imports.py` | 逐模块导入零失败（188 个模块） | CI（本次接入） |
 | `check_boundaries.mjs` | 前端 4 条架构边界 | CI（前端 job） |

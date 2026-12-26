@@ -12,7 +12,7 @@
 <!-- doc-status:end -->
 
 > **本篇定位**：逐节点、逐分支拆解销售 7 节点图、客服 8 节点图、WS 流式桥接与客服会话状态流转。
-> **事实基准**：2026-12-13 当前代码，按 AI 编排、销售域、客服域、LLM 任务与 WS 路由的实现单元 逐函数核对。缺陷编号引用 [00 篇 §六](./00-总览与事实基线.md)。
+> **事实基准**：2026-12-13 当前代码，按 AI 编排、销售域、客服域、LLM 任务与 WS 路由的实现单元 逐函数核对。缺陷编号引用 [00 篇 §六](./00-overview-and-baseline.md)。
 
 ---
 
@@ -57,7 +57,7 @@ flowchart TB
 | --- | --- | --- | --- | --- |
 | 1 | 入站（`sales_inbound`） | `text.strip()`；`_sales_history` 从 Mongo `sales_messages` 取 `type ∈ {user_message, ai_sent, human_sent}` 的最近 8 条，倒序后翻转 | `text, history` | 空文本 → `_fail("EMPTY_INPUT")`，`status=failed` |
 | 2 | 意图（`sales_intent`） | `llm_tasks.analyze_intent` → `build_messages("sales_intent")` → `chat_json(scene="intent", max_tokens=700)` | `intent, intent_confidence, need_human, emotion, key_objection, risk_level, facts, intent_analysis` | 捕获 `LLMError` → `INTENT_LLM_UNAVAILABLE`，`status=failed` |
-| 3 | 策略（`sales_strategy`） | `normalize(current_phase)`、`allowed_next`；`plan_strategy` → `sales_strategy.yaml` → `chat_json(scene="strategy")`；随后 `evaluate_transition` | `persona_id, persona_reason, strategy, key_points, target_phase, phase_from, phase, phase_target, phase_guarded`（以及 plan 其余键） | LLM 异常 → `STRATEGY_LLM_UNAVAILABLE`；守卫回退见 [05 篇](./05-销售阶段机.md) |
+| 3 | 策略（`sales_strategy`） | `normalize(current_phase)`、`allowed_next`；`plan_strategy` → `sales_strategy.yaml` → `chat_json(scene="strategy")`；随后 `evaluate_transition` | `persona_id, persona_reason, strategy, key_points, target_phase, phase_from, phase, phase_target, phase_guarded`（以及 plan 其余键） | LLM 异常 → `STRATEGY_LLM_UNAVAILABLE`；守卫回退见 [05 篇](./05-sales-phase-machine.md) |
 | 4 | 检索（`sales_retrieve`） | `_enrich_query`：文本短于 12 字时拼最近 2 条用户发言，再按意图追加提示词；`rag_service.search(top_k=4)`；`intent ∈ {price, product, renewal, general, sales}` 时走 `modules/mall/search.search_products` 检索式推荐（关键字 + 销量排序，统一商品卡带 `id/product_url`） | `chunks, cards` | **未捕获 `ExternalRagError`**，未配置或上游故障时异常冒泡为 500（SB-03） |
 | 5 | 回答（`sales_answer`） | `generate_sales_answer`：`sales_actor.yaml`，`temperature=0.3`、`max_tokens=900`；`strategy` 末尾追加 `stage_patterns(phase)`；知识片段格式化为 `[n] doc_id=... title=...` | `generated_answer, citations, follow_up, risk_level` | 空回答抛 `LLMFormatError`；`LLMError` → `ANSWER_LLM_UNAVAILABLE` |
 | 6 | 校验（`sales_role_validation`） | 若已有 `error` 直接 `validation_status=failed`；否则 `compliance.classify(generated_answer)` | `validation_status` | 规则命中 `blocked` → `failed`；**不做角色契约校验**（`RoleValidationReport` 未接线） |
@@ -72,7 +72,7 @@ flowchart TB
    - `status` 初始 `pending`；
    - 失败时正文固定为「AI 服务暂时不可用，该消息已进入人工审核队列，请人工跟进。」，`risk_level='high'`，`compliance` 合并 `llm_error`；
    - `compliance.blocked` 时直接 `status='rejected'`、`reject_reason='合规规则判定拦截'`。
-5. `auto_decision` 检查 11 项条件（见 [09 篇](./09-人机协同与运营闭环.md)），并把快照写入 `auto_rule_snapshot`，`auto_rule='low_risk_v1'`。
+5. `auto_decision` 检查 11 项条件（见 [09 篇](./09-human-ai-collaboration.md)），并把快照写入 `auto_rule_snapshot`，`auto_rule='low_risk_v1'`。
 6. 命中自动通过：`status='approved'`、`approval_mode='auto'`、`reviewed_by='system:auto'`、`auto_approved_at=now`，`qa_sample = daily_count == 0 or random.random() < 0.1`。
 7. 提交后记录 `candidate_created` 记忆事件；自动通过则 `deliver_candidate` 并更新为 `delivered`、写 `delivered_message_id` 与 `delivered_at`，再写审计；否则向 `reviewer` 角色广播 `review.new`。
 8. 最后刷新一次摘要并返回：`candidate`、`candidate_id`、`thread_id`、`status`（自动通过时返回 `delivered`，否则候选状态）、`message`（用户消息）、`phase`、`phase_changed`。

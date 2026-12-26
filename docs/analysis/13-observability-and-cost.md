@@ -69,7 +69,7 @@ flowchart TB
 | 工具 | `salebot_tool_invocations_total` | Counter | `tool, status` | `execute_tool` |
 | | `salebot_tool_duration_seconds` | Histogram | `tool` | `execute_tool` |
 
-> 轻微格式瑕疵：无标签直方图渲染可能输出 `{le="0.005",}`；未捕获异常导致的 500 会绕过 Trace 中间件，丢失该次 HTTP 指标（见 [01 篇](./01-系统架构与运行时.md)）。
+> 轻微格式瑕疵：无标签直方图渲染可能输出 `{le="0.005",}`；未捕获异常导致的 500 会绕过 Trace 中间件，丢失该次 HTTP 指标（见 [01 篇](./01-system-architecture-and-runtime.md)）。
 
 ### 1.2 官方客户端指标（12 个，已全部导出）
 

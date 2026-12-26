@@ -12,7 +12,7 @@
 <!-- doc-status:end -->
 
 > **本篇定位**：梳理后端分层与真实依赖、每个领域模块的关键函数与数据存储、移植组件的接线状态，以及前端四端与共享包的结构边界。
-> **事实基准**：2026-12-13 当前代码，按 121 个 Python 文件的包结构与主要模块逐文件核对。规模数字见 [00-总览与事实基线](./00-总览与事实基线.md)。
+> **事实基准**：2026-12-13 当前代码，按 121 个 Python 文件的包结构与主要模块逐文件核对。规模数字见 [00-总览与事实基线](./00-overview-and-baseline.md)。
 
 ---
 
@@ -86,7 +86,7 @@ flowchart TB
 | 记忆聚合与摘要构建（`memory_digest`、`working_memory`、`query_engine`、`long_term_memory`） | 五路记忆聚合、Redis 摘要缓存、工作记忆隔离、时间衰减 | **未接入主链路**；上下文注入实际走旧事实表 + Milvus 召回 |
 | 记忆服务（记忆服务） | 统一记忆写入与画像持久化队列 | **导入即失败**：顶层引用不存在的 `memory_extractor`、`orchestration_access` 与队列模块 |
 | 本地 OCR 与结构化抽取（`ocr_extractor`） | pytesseract 本地 OCR | **未接线**；主链路统一走 `analyze_image` 工具 + `LLMGateway.chat(scene="image_extract")`；原未接线的 `struct_extractor` 已随死代码清理删除 |
-| 生成质量指标与评测执行器（`generation_metrics`、`runner`） | 忠实度/相关性四指标、A/B 对比执行 | **导入即失败**：引用不存在的 `components.agent.*` 模块（见 [10 篇](./10-评测与质量.md)） |
+| 生成质量指标与评测执行器（`generation_metrics`、`runner`） | 忠实度/相关性四指标、A/B 对比执行 | **导入即失败**：引用不存在的 `components.agent.*` 模块（见 [10 篇](./10-evaluation-and-quality.md)） |
 | 角色输出契约（角色契约与 Agent DTO） | Analyst/Strategist/Actor 强类型输出与 Harness 校验 | **未接线**：销售第 6 节点只做规则合规检查 |
 | 异步合规队列（`components/compliance/review_agent.ComplianceService`） | 有界队列、重试、死信与 Mongo 恢复 | **未启动**：应用入口 未调用 `start_worker()`，管理端两个审查接口都走同步 |
 | 图记忆抽取（图记忆抽取、阶段抽取器） | 知识图谱与阶段抽取 | **未接线**；`phase_extractor` 期望的 `Command` 返回与当前扁平 State 不匹配 |

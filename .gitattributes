@@ -1,0 +1,15 @@
+# 统一换行符：提交时归一化为 LF，检出按平台默认
+* text=auto eol=lf
+
+# 二进制文件不做换行符转换
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.gif binary
+*.webp binary
+*.ico binary
+*.svg text
+
+# 锁文件避免 diff 噪音
+uv.lock linguist-generated=true
+package-lock.json linguist-generated=true

@@ -3,7 +3,7 @@
 > **文档性质**：需求分析与实施计划（**P0 已于 2026-12-19 落地并通过测试**，P1 秒杀/评价/收藏待后续迭代）
 > **事实基准**：2026-12-19 当前工作区代码（商城域首期已上线）
 > **表达纪律**：正文只写模块名、组件名、类/函数符号与稳定契约（接口 URL、配置键、表名、字段名、枚举值、WS 事件名），不写源码文件路径与行号。未来新增的 Python 文件一律以「模块名」描述（如 `modules/mall/promotion`），不虚构源码路径。
-> **关联现状文档**：[18-商城域](../analysis/18-商城域.md)、[03-接口清单与契约](../analysis/03-接口清单与契约.md)、[12-数据模型与存储](../analysis/12-数据模型与存储.md)、[04-会话编排与主链路](../analysis/04-会话编排与主链路.md)
+> **关联现状文档**：[18-商城域](../analysis/18-mall-domain.md)、[03-接口清单与契约](../analysis/03-api-inventory-and-contracts.md)、[12-数据模型与存储](../analysis/12-data-model-and-storage.md)、[04-会话编排与主链路](../analysis/04-conversation-orchestration.md)
 
 ---
 
@@ -396,7 +396,7 @@ URL 查询参数约定（保持可刷新恢复与旧链接兼容）：
 | `modules/service/models` | 修改 | `ServiceSession` 增加 `user_last_read_seq`（默认 0） |
 | `bootstrap/models` | 修改 | 注册全部新增 ORM 模型 |
 | `bootstrap/lifespan` | 修改 | 注册 `mall:coupon.read / mall:coupon.claim / mall:address.read / mall:address.write`（P1 加 `mall:review.create`）等权限并绑定 `user` 角色 |
-| `alembic/versions` | 新增迁移 | 在 head `b3c4d5e6f7a8` 之后新增 1~2 个幂等 revision（先 `sa.inspect` 判断表/列是否存在），同步更新 `12-数据模型与存储.md` 迁移台账 |
+| `alembic/versions` | 新增迁移 | 在 head `b3c4d5e6f7a8` 之后新增 1~2 个幂等 revision（先 `sa.inspect` 判断表/列是否存在），同步更新 `12-data-model-and-storage.md` 迁移台账 |
 | `modules/mall/catalog` | 修改 | 支持按 `category_id` 过滤、类目树聚合、图集与推荐池查询 |
 | `modules/mall/promotion` | 新增模块 | Banner 生效查询、优惠券领取/核销/释放、（P1）秒杀场次与独立库存扣减 |
 | `modules/mall/pricing` | 新增模块 | `quote_order` 统一计价函数（总额、优惠、实付） |
@@ -468,8 +468,8 @@ flowchart LR
 
 ### 7.2 文档同步清单（实施完成后执行）
 
-- 更新 [18-商城域](../analysis/18-商城域.md)：补充营销模型、计价流程、三类消息中心与浏览器走查结果。
-- 更新 [03-接口清单与契约](../analysis/03-接口清单与契约.md)、[12-数据模型与存储](../analysis/12-数据模型与存储.md)、[00-总览与事实基线](../analysis/00-总览与事实基线.md) 与 [15-测试与验证](../analysis/15-测试与验证.md) 的规模数字。
+- 更新 [18-商城域](../analysis/18-mall-domain.md)：补充营销模型、计价流程、三类消息中心与浏览器走查结果。
+- 更新 [03-接口清单与契约](../analysis/03-api-inventory-and-contracts.md)、[12-数据模型与存储](../analysis/12-data-model-and-storage.md)、[00-总览与事实基线](../analysis/00-overview-and-baseline.md) 与 [15-测试与验证](../analysis/15-testing-and-verification.md) 的规模数字。
 - 修改 `docs/analysis/README.md` 的 `status-matrix` 后执行 `python3 scripts/doc_status_sync.py --apply`，并确认无 `[preview]` 残留。
 
 ---

@@ -11,7 +11,7 @@
 > 实现状态与缺口以当前代码树为准；完整现状见 [analysis 索引](../analysis/README.md)。
 <!-- doc-status:end -->
 
-> 本文讲解「图 → 结构化字段」流水线的通用可靠性设计，以及 SaleBot 从 imageIdentify 迁移后的具体落位。现状接口与运维面见 [17-图像识别域](../analysis/17-图像识别域.md)。
+> 本文讲解「图 → 结构化字段」流水线的通用可靠性设计，以及 SaleBot 从 imageIdentify 迁移后的具体落位。现状接口与运维面见 [17-图像识别域](../analysis/17-vision-domain.md)。
 
 ---
 

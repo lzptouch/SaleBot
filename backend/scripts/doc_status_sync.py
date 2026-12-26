@@ -45,15 +45,15 @@ def main() -> int:
         fname, topic, status, evidence, gap = cells[:5]
         if fname.startswith("../"):
             continue
-        target = (DOCS / "analysis" / fname) if fname[0].isdigit() and "-" in fname else (DOCS / "知识点" / fname)
+        target = (DOCS / "analysis" / fname) if fname[0].isdigit() and "-" in fname else (DOCS / "knowledge" / fname)
         if not target.is_file():
             continue
         text = target.read_text(encoding="utf-8")
         if not BLOCK_RE.search(text):
             continue
-        # 知识点目录链接需多一层 ../
+        # knowledge 目录链接需多一层 ../
         block = render_block(topic, status, evidence, gap)
-        if "知识点" in target.parts:
+        if "knowledge" in target.parts:
             block = block.replace("(./README.md)", "(../analysis/README.md)")
         if BLOCK_RE.search(text).group(0) != block:
             out_of_sync.append(str(target.relative_to(DOCS)))

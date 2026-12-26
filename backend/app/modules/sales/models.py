@@ -1,7 +1,7 @@
 """按业务域归属的 ORM 模型（表名与字段保持不变）。
 
 商城域说明：`product` / `order` / `order_item` / `cart_item` 四张表物理位置仍留在本模块，
-但业务归属已转为商城域（见 `docs/analysis/18-商城域.md` 的取舍说明）。
+但业务归属已转为商城域（见 `docs/analysis/18-mall-domain.md` 的取舍说明）。
 """
 
 from __future__ import annotations
