@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import secrets
 from datetime import datetime
 from decimal import Decimal
 from typing import Any
@@ -250,3 +251,30 @@ async def purge_old_logs(before: datetime) -> dict[str, int]:
         r2 = await db.execute(delete(ImageResponseLog).where(ImageResponseLog.created_at < before))
         await db.commit()
         return {"request_logs": r1.rowcount or 0, "response_logs": r2.rowcount or 0}
+
+
+# ---------- W4-4 标注回流（人工修正 → 评测样本） ----------
+
+
+async def save_annotation(image_id: str, corrections: dict[str, Any], actor_id: str) -> dict[str, Any]:
+    """保存一条人工标注：修正字段关联内容键，供导出为评测样本（Mongo，无需迁移）。"""
+    from app.shared.db import utcnow as _utcnow
+    from app.shared.mongo import collection
+
+    doc = {
+        "annotation_id": f"ann-{_utcnow().strftime('%Y%m%d%H%M%S')}-{secrets.token_hex(4)}",
+        "image_id": image_id,
+        "corrections": {str(k)[:64]: (str(v)[:500] if not isinstance(v, (int, float, bool, list, dict)) else v) for k, v in (corrections or {}).items()},
+        "actor_id": actor_id,
+        "created_at": _utcnow(),
+    }
+    await collection("vision_annotations").insert_one(dict(doc))
+    return doc
+
+
+async def export_annotations(limit: int = 500) -> list[dict[str, Any]]:
+    """导出标注（评测采样输入，W4-4/W5-4 契约：JSONL 每行一条）。"""
+    from app.shared.mongo import collection
+
+    cursor = collection("vision_annotations").find({}, {"_id": 0}).sort("created_at", -1).limit(max(1, min(2000, limit)))
+    return [dict(doc) async for doc in cursor]

@@ -34,6 +34,8 @@ async def aggregate_node(state: ImageProcessState) -> dict[str, Any]:
                         description=description,
                         trade_result=trade_result,
                         extraction=trade_result,
+                        confidence=historical.get("confidence") or _confidence_of(trade_result),
+                        low_confidence_fields=list(historical.get("low_confidence_fields") or _low_confidence_of(trade_result)),
                     ),
                 ],
                 "trade_result": trade_result,
@@ -50,9 +52,32 @@ async def aggregate_node(state: ImageProcessState) -> dict[str, Any]:
         description=description,
         trade_result=extraction,
         extraction=extraction,
+        confidence=_confidence_of(extraction),
+        low_confidence_fields=_low_confidence_of(extraction),
     )
     return {
         "results": [*state.results, result_item],
         "trade_result": extraction,
         "description": description,
     }
+
+
+def _confidence_of(extraction: dict[str, Any] | None) -> float | None:
+    """W4-1：模型自评置信度（0~1），非法值按未提供处理。"""
+    if not isinstance(extraction, dict):
+        return None
+    try:
+        value = float(extraction.get("confidence"))
+    except (TypeError, ValueError):
+        return None
+    return round(min(1.0, max(0.0, value)), 4)
+
+
+def _low_confidence_of(extraction: dict[str, Any] | None) -> list[str]:
+    """W4-1：低置信字段列表（模型自评），过滤非字符串项。"""
+    if not isinstance(extraction, dict):
+        return []
+    raw = extraction.get("low_confidence_fields")
+    if not isinstance(raw, list):
+        return []
+    return [str(item)[:64] for item in raw if item]

@@ -10,6 +10,7 @@ import asyncio
 import base64
 import hashlib
 import io
+import os
 import time
 
 import httpx
@@ -20,7 +21,7 @@ from app.modules.vision.models import ImageAnalysis
 from app.modules.vision.pipeline.content_key import build_image_id
 from app.shared.db import SessionLocal, utcnow
 
-BASE = "http://127.0.0.1:8100"
+BASE = os.getenv("SMOKE_BASE", "http://127.0.0.1:8100")
 RUN_ID = str(int(time.time()))
 
 

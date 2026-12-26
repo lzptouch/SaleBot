@@ -49,6 +49,8 @@ class ImageSettings:
     )
     max_base64_chars: int = field(default_factory=lambda: _int("IMAGE_MAX_BASE64_CHARS", 20_000_000))
     daily_quota_per_account: int = field(default_factory=lambda: _int("IMAGE_DAILY_QUOTA_PER_ACCOUNT", 200))
+    # W4-2 低置信阈值：结果置信度低于该值时打「待确认」标记（注入对话上下文提示核实）
+    confidence_threshold: float = field(default_factory=lambda: _float("IMAGE_CONFIDENCE_THRESHOLD", 0.6))
     admission_concurrency: int = field(default_factory=lambda: _int("IMAGE_ADMISSION_CONCURRENCY", 32))
     admission_timeout_sec: float = field(default_factory=lambda: _float("IMAGE_ADMISSION_TIMEOUT_SEC", 60.0))
     workflow_concurrency: int = field(default_factory=lambda: _int("IMAGE_WORKFLOW_CONCURRENCY", 24))

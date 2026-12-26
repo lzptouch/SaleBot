@@ -235,6 +235,18 @@ async def test_rate_limit_window_and_429_headers(monkeypatch):
 
 
 @pytest.mark.asyncio
+async def test_rate_limit_login_always_keys_by_ip():
+    from app.shared import ratelimit
+
+    # W4 修复：登录端点恒按 IP 计数——登录会轮换 sid，按 sid 计数会被暴力绕过
+    ip_key = ratelimit._client_key(_http_request("/api/v1/auth/login"))
+    cookie_key = ratelimit._client_key(_http_request("/api/v1/auth/login", {"salebot_sid": "rotating_sid"}))
+    assert ip_key.startswith("ip:") and ip_key == cookie_key
+    # 非登录路径仍优先按会话计数
+    assert ratelimit._client_key(_http_request("/api/v1/user/sales/threads", {"salebot_sid": "s1"})).startswith("sid:")
+
+
+@pytest.mark.asyncio
 async def test_rate_limit_exempt_paths_and_redis_degradation(monkeypatch):
     from starlette.responses import PlainTextResponse
 
@@ -841,3 +853,66 @@ async def test_mall_search_two_stage_rank_seam(monkeypatch):
     monkeypatch.setattr(search, "rank", reverse_rank)
     result = await search.search_products("键盘")
     assert [c["id"] for c in result] == ["c", "b", "a"]  # rank 接缝生效，调用方无感
+
+
+# ---------- W4 图像域：置信度透传 / 低置信策略 / 标注回流 ----------
+
+
+def test_vision_confidence_helpers():
+    from app.modules.vision.pipeline.nodes.aggregate import _confidence_of, _low_confidence_of
+
+    assert _confidence_of({"confidence": "0.83"}) == 0.83
+    assert _confidence_of({"confidence": "bad"}) is None
+    assert _confidence_of(None) is None
+    assert _low_confidence_of({"low_confidence_fields": ["order_no", 42, ""]}) == ["order_no", "42"]
+
+
+@pytest.mark.asyncio
+async def test_vision_aggregate_confidence_passthrough():
+    from app.modules.vision.pipeline.nodes.aggregate import aggregate_node
+    from app.modules.vision.pipeline.state import ImageProcessState
+
+    state = ImageProcessState(
+        current_index=0,
+        image_id="img_ut",
+        extraction={"order_no": "A1", "confidence": 0.45, "low_confidence_fields": ["amount"]},
+        description="d",
+    )
+    out = await aggregate_node(state)
+    item = out["results"][0]
+    assert item.confidence == 0.45 and item.low_confidence_fields == ["amount"]
+    assert item.public_dict()["confidence"] == 0.45  # 透出到响应
+
+
+@pytest.mark.asyncio
+async def test_vision_payload_needs_review_threshold():
+    from app.modules.vision.service import respond_for_analysis
+    from app.schemas.image import PerImageResult
+
+    low = PerImageResult(index=0, image_id="i1", confidence=0.4, low_confidence_fields=["order_no"])
+    high = PerImageResult(index=1, image_id="i2", confidence=0.95)
+    out = {"results": [low, high], "analysis": {"scene_type": "order"}}
+    payload = respond_for_analysis(out, message_id=None, meta_list=[])
+    assert payload["confidence"] == 0.4  # 结果级取最低分图
+    assert payload["lowConfidenceFields"] == ["order_no"]
+    assert payload["needsReview"] is True
+
+    out_ok = {"results": [high], "analysis": {"scene_type": "order"}}
+    payload_ok = respond_for_analysis(out_ok, message_id=None, meta_list=[])
+    assert payload_ok["confidence"] == 0.95 and payload_ok["needsReview"] is False
+
+    # 低置信提示进入对话上下文（W4-2 注入契约）
+    from app.modules.vision.chat_ocr import build_image_analysis
+
+    ctx = build_image_analysis({"url": "u"}, {"analysis": {"scene_type": "order"}, "confidence": 0.4, "lowConfidenceFields": ["order_no"], "needsReview": True})
+    assert ctx["needs_review"] is True and "order_no" in ctx["low_confidence_note"]
+
+
+@pytest.mark.asyncio
+async def test_vision_annotation_save_and_export():
+    from app.modules.vision.pipeline import repository
+
+    doc = await repository.save_annotation("img_ut_conf", {"order_no": "REAL123", "amount": 699.0}, "admin_ut")
+    assert doc["image_id"] == "img_ut_conf" and doc["corrections"]["order_no"] == "REAL123"
+    rows = await repository.export_annotations(limit=50)
+    assert any(r["annotation_id"] == doc["annotation_id"] for r in rows)

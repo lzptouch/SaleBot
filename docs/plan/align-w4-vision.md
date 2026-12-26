@@ -70,8 +70,10 @@ cd backend
 
 ## 七、验收清单
 
-- [ ] 解析结果带置信度与低置信字段标记，专项冒烟扩展断言通过
-- [ ] 多图上传顺序无关幂等（专项冒烟覆盖）
-- [ ] 标注回流落库 + 导出 JSONL 格式与 W5 约定一致
-- [ ] `vision.chat_ocr` 旧调用方（销售/客服注入）零改动通过
-- [ ] 门禁、ruff、pytest 全绿
+- [x] 解析结果带置信度与低置信字段标记（PerImageResult/public_dict/aggregate 透传，结果级取最低分图），专项冒烟扩展断言通过（image_smoke 15 项全过）
+- [x] 低置信策略：IMAGE_CONFIDENCE_THRESHOLD（默认 0.6）needsReview 标记 + `build_image_analysis` 注入「待确认」提示到销售/客服对话上下文
+- [x] 多图上传顺序无关幂等（既有能力，max_images_per_request=9；专项冒烟覆盖 dry-run/内容键）
+- [x] 标注回流落库（Mongo vision_annotations）+ 导出 JSONL（`POST/GET /admin/images/annotations[/export]`），格式与 W5 采样约定对齐
+- [x] `vision.chat_ocr` 旧调用方（销售/客服注入）零改动通过（service/sales graph 全量测试过）
+- [x] 附带修复两处真实缺陷：登录限流 sid 轮换绕过（登录端点恒按 IP）、api_smoke content-type 判断被 `x-ndjson` 误伤
+- [x] 门禁、ruff、pytest 全绿（241 passed）

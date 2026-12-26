@@ -151,6 +151,9 @@ def build_image_analysis(saved: dict[str, Any], tool_result: dict[str, Any]) -> 
         key_fields["order_status"] = order_context["status_label"]
         if order_context.get("logistics_no") and not key_fields.get("tracking_no"):
             key_fields["tracking_no"] = order_context["logistics_no"]
+    # W4-2 低置信提示：置信度不足的字段随上下文注入，模型回复时引导向用户核实
+    low_fields = [str(f) for f in (tool_result.get("lowConfidenceFields") or []) if f]
+    needs_review = bool(tool_result.get("needsReview"))
     return {
         **saved,
         "scene_type": info.get("scene_type") or "other",
@@ -161,6 +164,11 @@ def build_image_analysis(saved: dict[str, Any], tool_result: dict[str, Any]) -> 
         "reply_points": info.get("reply_points") or [],
         "order_context": order_context,
         "latency_ms": (tool_result.get("extraction") or {}).get("elapsed_ms"),
+        "confidence": tool_result.get("confidence"),
+        "low_confidence_fields": low_fields,
+        "needs_review": needs_review,
+        "low_confidence_note": (f"注意：图像解析置信度较低（{tool_result.get('confidence')}），"
+                                f"字段 {', '.join(low_fields)} 需向用户确认后再作结论。") if needs_review else "",
     }
 
 

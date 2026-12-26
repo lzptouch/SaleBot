@@ -58,7 +58,8 @@ class Runner:
             template = "/api/v1" + template
         self.covered.add((method, template))
         content_type = response.headers.get("content-type", "")
-        data = response.json() if "json" in content_type else response.text
+        # 仅 application/json 走解析（application/x-ndjson 等含 "json" 子串的按文本处理）
+        data = response.json() if "application/json" in content_type else response.text
         allowed = expected or {200}
         result = {"method": method, "path": template, "status": response.status_code, "ok": response.status_code in allowed}
         self.results.append(result)
@@ -423,6 +424,8 @@ class Runner:
         phase_graph_state = await self.call(admin, "GET", "/admin/sales/phase-graph")
         await self.call(admin, "PUT", "/admin/sales/phase-graph", body={"graph": phase_graph_state["builtin"]})
         await self.call(admin, "GET", "/admin/mall/marketing/events")
+        await self.call(admin, "POST", "/admin/images/annotations", body={"image_id": "smoke_probe_image", "corrections": {"order_no": "SMOKE123"}})
+        await self.call(admin, "GET", "/admin/images/annotations/export", expected={200})
         await self.call(admin, "GET", "/admin/audit/logs")
         await self.call(admin, "GET", "/admin/audit/stats")
         await self.call(admin, "GET", "/admin/platform/prompts")

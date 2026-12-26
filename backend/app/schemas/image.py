@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from pydantic import BaseModel, ConfigDict, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 OUTPUT_FIELDS = (
     "scene_type",
@@ -65,6 +65,9 @@ class PerImageResult(BaseModel):
     extraction: dict[str, Any] | None = None
     trade_result: dict[str, Any] | None = None
     error: str | None = None
+    # W4-1 解析置信度：模型自评 + 低置信字段列表（透出给前端「待确认」标记）
+    confidence: float | None = None
+    low_confidence_fields: list[str] = Field(default_factory=list)
 
     def public_dict(self) -> dict[str, Any]:
         return {
@@ -73,6 +76,8 @@ class PerImageResult(BaseModel):
             "matched": self.matched,
             "description": self.description,
             "extraction": self.extraction,
+            "confidence": self.confidence,
+            "low_confidence_fields": list(self.low_confidence_fields),
             "error": self.error,
         }
 

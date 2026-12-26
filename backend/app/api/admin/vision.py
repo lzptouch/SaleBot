@@ -276,3 +276,33 @@ async def purge_cache(
     deleted = await cache.purge_prefix(prefix)
     await audit(account.id, "admin", "image.cache.purge", "image_cache", prefix, after={"deleted": deleted})
     return ok({"prefix": prefix, "deleted": deleted})
+
+
+@router.post("/annotations")
+async def save_annotation(
+    payload: dict[str, Any],
+    account: Account = Depends(require_permission("image:config.write")),
+):
+    """人工标注回流（W4-4）：修正字段关联内容键，供导出评测样本。"""
+    image_id = str((payload or {}).get("image_id") or "").strip()
+    corrections = (payload or {}).get("corrections")
+    if not image_id or not isinstance(corrections, dict) or not corrections:
+        raise DomainError("VALIDATION_ERROR", "image_id 与 corrections（非空对象）必填", 422)
+    doc = await repository.save_annotation(image_id, corrections, account.id)
+    await audit(account.id, "admin", "image.annotation.save", "vision_annotation", doc["annotation_id"], after={"image_id": image_id, "fields": sorted(corrections)})
+    return ok(doc)
+
+
+@router.get("/annotations/export")
+async def export_annotations(
+    limit: int = 500,
+    account: Account = Depends(require_permission("image:config.write")),
+):
+    """导出标注为 JSONL（W4-4）：评测采样输入，与 W5 eval case schema 对齐。"""
+    import json as _json
+
+    from fastapi.responses import PlainTextResponse
+
+    rows = await repository.export_annotations(limit=limit)
+    body = "\n".join(_json.dumps(row, ensure_ascii=False, default=str) for row in rows)
+    return PlainTextResponse(body + ("\n" if body else ""), media_type="application/x-ndjson")
