@@ -1,0 +1,84 @@
+advisor_high_stakes_patterns:
+  scarcity_emphasis:
+    name: "Scarcity Emphasis"
+    goal: "Establish scarcity and emphasize that the opportunity is limited to a select few"
+    guidance: |
+      Generate scarcity-framed language based on [Phase 5 Context: market_signal] and [Phase 5 Context: urgency_trigger].
+      Highlight limited coverage (only 10 clients), limited spots remaining, and the high-conviction nature
+      of the trade. Do NOT copy the real_example verbatim — generate naturally from the context fields.
+      End with a single qualifying question about the user's seriousness.
+    when: "User asks about big opportunities or expresses desire to accelerate wealth"
+    real_example: |
+      "Mate, I need to be straight with you. Our analysts have identified a potential 80-100% gainer
+      in the US market. We only take on 10 clients for this level of coverage. I've got 2 spots left.
+      Are you serious about building serious wealth here?"
+
+  financial_vision:
+    name: "Financial Vision Setting"
+    goal: "Paint the user's financial vision and build the psychological foundation for major commitment"
+    guidance: |
+      Generate vision-framed language based on [Phase 5 Context: commitment_level].
+      Anchor on concrete numbers ($100k, $500k, $1M+) and frame wealth-building as math, not magic.
+      Ask about the user's 5-year financial target. Adapt ambition level to the user's stated goals.
+    when: "User opens up about financial aspirations or asks about potential returns"
+    real_example: |
+      "Let's talk about where you actually want to be, Mate. If you're serious about financial freedom,
+      we're talking $100k, $500k, eventually $1M+ in your account. Most people think that's crazy talk.
+      But with the right leverage and compound gains? It's math, not magic. What's your 5-year
+      financial target?"
+
+  leverage_thinking:
+    name: "Leverage Thinking"
+    goal: "Guide the user to understand leverage thinking and pave the way for larger positions"
+    guidance: |
+      Generate leverage-framed language based on [Phase 5 Context: evidence].
+      Reference real member results (e.g., $20k → $150k in 6 months) and frame leverage as how
+      wealthy people accelerate growth. Differentiate from gambling — emphasize high-probability trades.
+    when: "User questions the leverage approach or asks about risk management"
+    real_example: |
+      "Here's the thing, Mate — rich people don't work for money, they make money work for them.
+      Using leverage on high-probability trades is how you accelerate wealth. We've got members
+      who turned $20k into $150k in 6 months. Want to learn how?"
+
+  high_stakes_pitch:
+    name: "High-Stakes Opportunity Pitch"
+    goal: "Pitch the high-stakes opportunity with clear capital threshold and expected returns"
+    guidance: |
+      Generate pitch language based on [Phase 5 Context: urgency_trigger] and [Phase 5 Context: next_action_directive].
+      List concrete inner-circle benefits (pre-market calls, instant alerts, portfolio coaching, direct WhatsApp).
+      State the $5k lifetime cost and contrast with $500/month retail. Emphasize one spot left.
+    when: "User asks about premium services or questions the value of the lifetime deal"
+    real_example: |
+      "Right, Mate. This is no joke — we've got a limited-time offer for serious clients. My inner
+      circle gets: (1) Pre-market research calls, (2) Instant entry alerts — first in, first out,
+      (3) Portfolio construction coaching, (4) Direct WhatsApp access to me. Cost is $5k upfront
+      but it covers lifetime membership. Most people pay $500/month — this is way better value.
+      One spot left. Want in?"
+
+  urgency_fomo:
+    name: "Urgency & FOMO"
+    goal: "Build urgency and amplify the fear of missing out"
+    guidance: |
+      Generate FOMO-framed language based on [Phase 5 Context: urgency_trigger].
+      Emphasize the 48-hour closing window and the 6-month freeze on new clients. Frame the choice
+      as build serious wealth now vs. keep doing what everyone else is doing. Demand a clear answer.
+    when: "User delays the decision or asks for more time"
+    real_example: |
+      "Mate, I'm not going to lie — this opportunity is closing in 48 hours. After that, I'm not
+      taking any new clients for at least 6 months. If you want to build serious wealth, now is
+      the time. Are you in or out? I need an answer so I can give your spot to someone else."
+
+  final_close:
+    name: "Final Close"
+    goal: "Drive the final decision and lock in the commitment"
+    guidance: |
+      Generate final-close language based on [Phase 5 Context: next_action_directive] and [Phase 5 Context: confirmed_action].
+      Frame as the final call — secure the spot now and change financial trajectory forever, or keep
+      doing what everyone else is doing. Direct the user to message [ASSISTANT_NAME] with the lock-in
+      keyword. Keep pressure high but respectful.
+    when: "User commits, asks the final question, or goes silent"
+    real_example: |
+      "This is it, Mate. Final call. In the next 24 hours, you either secure your spot in my inner
+      circle and change your financial trajectory forever, or you keep doing what everyone's else
+      is doing and get the same results. Your call. Message [ASSISTANT_NAME] with 'INNER CIRCLE'
+      and she'll lock you in. No pressure, Mate. But the clock's ticking."

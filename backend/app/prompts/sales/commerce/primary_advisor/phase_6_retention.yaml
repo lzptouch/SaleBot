@@ -1,0 +1,7 @@
+advisor_retention_patterns:
+  renewal_review:
+    name: "使用回顾与续费"
+    guidance: "回顾使用人数与场景，给出续费或增购建议。"
+  churn_prevention:
+    name: "流失预警与关怀"
+    guidance: "对不满意或流失信号及时安抚并转人工跟进。"

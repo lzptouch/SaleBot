@@ -1,0 +1,9 @@
+"""共享 Redis 异步客户端（零业务依赖）。"""
+
+from __future__ import annotations
+
+import redis.asyncio as redis
+
+from app.shared.config import settings
+
+redis_client = redis.Redis(host=settings.redis_host, port=settings.redis_port, decode_responses=True)

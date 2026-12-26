@@ -1,0 +1,29 @@
+name: compliance
+
+on:
+  pull_request:
+  push:
+    branches: [main, master]
+
+jobs:
+  compliance-guard:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: 合规与审计端点防摘除守卫
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          admin = Path("backend/app/api/admin.py").read_text(encoding="utf-8")
+          for route in ('"/privacy/erase"', '"/privacy/export"', '"/compliance/reviews"', '"/audit/logs"'):
+              assert route in admin, f"合规关键端点被摘除: {route}"
+          print("compliance routes intact")
+          PY
+      - uses: astral-sh/setup-uv@v5
+        with:
+          python-version: "3.12"
+      - name: 合规与隐私专项测试
+        working-directory: backend
+        run: |
+          uv sync --frozen --group dev
+          uv run pytest -q -k "compliance or audit or privacy or retention or image or reliability"

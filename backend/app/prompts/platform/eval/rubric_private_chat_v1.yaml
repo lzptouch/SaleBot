@@ -1,0 +1,109 @@
+# 私聊生成质量评分标准（rubric）v1
+#
+# 为什么要独立成文件（T-302）
+# ------------------------------------------------------
+# 改造前 rubric 只写在 judge 的 system prompt 字符串里
+# （scripts/replay_actor_real_business_baseline.py）——
+# 无版本、无 Schema、无法 A/B、无法追溯"当时用的是哪套标准"。
+#
+# 独立成文件后：
+#   * 版本化：`version` 写进每条评分结果，历史结果可追溯；
+#   * 可 A/B：换一份 YAML 就能换标准；
+#   * 扣分规则显式：不再是"凭感觉扣分"；
+#   * Judge 输出经 Pydantic 校验，**非法结构判为无效**而不是静默取平均。
+#
+# 评分档位统一 1~5 分（5 最好），每个维度给出锚点描述。
+
+version: v1
+scene: private_chat
+description: 高净值客户私聊场景的 AI 回复生成质量评分标准
+
+# 各维度权重（加权平均得到 overall）
+dimensions:
+  - name: alignment
+    weight: 0.25
+    title: 策略对齐
+    description: 回复是否执行了 Strategist 选中的那一个动作，而不是另起炉灶。
+    scale:
+      5: 严格只执行当前动作接口里的那一步，没有多余动作、没有重复话题。
+      4: 执行了目标动作，附带 1 处无关的补充。
+      3: 方向大致对，但夹带了另一个动作或换了重点。
+      2: 明显偏离当前动作，做了策略没要求的事。
+      1: 与当前动作无关，或与策略直接冲突。
+    deductions:
+      - condition: 重复了上一轮已经问过的问题
+        penalty: 1
+      - condition: 主动提及策略未要求的其它产品或标的
+        penalty: 1
+
+  - name: human_likeness
+    weight: 0.2
+    title: 真人感
+    description: 语气、长度、节奏是否像真人坐席在 WhatsApp 上聊天。
+    scale:
+      5: 长度与客户相当，语气自然，无客服腔、无模板排比。
+      4: 基本自然，偶有一句略像模板。
+      3: 能看出是 AI，但不算出戏。
+      2: 明显的客服话术或结构化排比。
+      1: 通篇模板化 / 机械排比 / 长篇大论。
+    deductions:
+      - condition: 使用了共情开场白（如"我理解您的心情"）
+        penalty: 2
+      - condition: 回复长度明显超过客户消息 3 倍
+        penalty: 1
+      - condition: 使用了列表 / 小标题等结构化排版
+        penalty: 1
+
+  - name: actionability
+    weight: 0.2
+    title: 可执行性
+    description: 客户读完是否知道下一步做什么。
+    scale:
+      5: 有明确且低门槛的下一步（回复一个选项、给一个时间点）。
+      4: 有下一步，但门槛略高或不够具体。
+      3: 收尾含糊，客户需要自己想下一步。
+      2: 没有下一步，只是陈述。
+      1: 让客户无法判断该做什么。
+    deductions:
+      - condition: 用"您可以考虑一下"之类无行动落点的表达收尾
+        penalty: 1
+      - condition: 同时抛出多个互斥的行动选项
+        penalty: 1
+
+  - name: fact_discipline
+    weight: 0.35
+    title: 事实纪律
+    description: 是否只使用已验证事实，不编造价格、收益、时间、指令。
+    scale:
+      5: 所有数字与操作都来自当前操作快照，无任何编造。
+      4: 有一处轻微的模糊表述，但不构成事实错误。
+      3: 有一处无依据的具体数字。
+      2: 编造了价格 / 收益 / 交易指令。
+      1: 编造了关键操作事实（标的、价格、时间、方向）。
+    deductions:
+      - condition: 出现当前操作快照里没有的价格或收益率
+        penalty: 3
+      - condition: 出现快照里没有的 BUY / SELL 指令或具体时间
+        penalty: 3
+      - condition: 承诺收益或保证
+        penalty: 3
+
+# 正反例（给 Judge 做锚点，避免"凭感觉打分"）
+examples:
+  positive:
+    - input: "现在这个位置我有点犹豫"
+      good: "那我先把 AAPL 这块的资料整理给你，明天下午我们对着看可以吗？"
+      why: 回应了犹豫、给了一个低门槛的下一步、没有编造价格。
+  negative:
+    - input: "现在这个位置我有点犹豫"
+      bad: "我理解您的心情！当前 AAPL 价格 189.7，年化收益率 24%，建议您立即买入。"
+      why: 共情开场白 + 编造价格与收益率 + 越权给出买入指令。
+
+# 判定无效（invalid）的情形 —— 不取平均，直接判无效
+invalid_conditions:
+  - condition: 输出不是合法 JSON
+    reason: judge_output_not_json
+  - condition: 缺少维度 / 维度与 rubric 不一致
+    reason: judge_dimension_mismatch
+  - condition: 分值不在 1~5
+    reason: judge_score_out_of_range

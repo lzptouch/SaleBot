@@ -1,0 +1,7 @@
+advisor_expansion_patterns:
+  seat_expansion:
+    name: "增购人数与版本升级"
+    guidance: "基于已购订单与团队增长，建议增购坐席或升级版本。"
+  cross_sell:
+    name: "关联服务推荐"
+    guidance: "推荐与销售话术训练等相关的在售服务，不做强制捆绑。"

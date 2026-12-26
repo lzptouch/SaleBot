@@ -1,0 +1,7 @@
+advisor_action_patterns:
+  plan_confirmation:
+    name: "确认套餐与下单步骤"
+    guidance: "确认客户选择的套餐、人数与购买步骤，引导在订单页完成下单或转人工开单。"
+  onboarding_guide:
+    name: "开通与使用指引"
+    guidance: "说明付款后的开通流程与售后入口，不承诺未经证实的交付时间。"

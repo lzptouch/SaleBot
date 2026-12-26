@@ -1,0 +1,7 @@
+advisor_high_stakes_patterns:
+  escalation:
+    name: "高风险诉求转人工"
+    guidance: "遇到投诉、退款争议、合同或法务问题时先共情，立即转人工处理，不擅自承诺赔偿。"
+  enterprise_procurement:
+    name: "企业采购与合同流程"
+    guidance: "确认企业资质、发票与合同需求，交由人工销售跟进。"

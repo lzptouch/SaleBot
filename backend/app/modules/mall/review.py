@@ -1,0 +1,185 @@
+"""商品评价：创建（按订单明细）、列表、有用数、商家回复与管理端审核。
+
+规则：
+- 只有「已完成」订单的明细可评价，且一条明细一条评价（唯一约束兜底幂等）；
+- 评价内容过规则合规层，命中拦截进 ``pending`` 待人工审核，否则直接 ``visible``；
+- 评分聚合回写 SPU（``avg_rating / review_count``），详情页与列表直接读列，不实时聚合。
+"""
+
+from __future__ import annotations
+
+from typing import Any
+
+from sqlalchemy import func, select, update
+from sqlalchemy.exc import IntegrityError
+
+from app.bootstrap.models import Order, OrderItem, Product
+from app.modules.mall import states
+from app.modules.mall.models import MallReview
+from app.platform import compliance as compliance_engine
+from app.shared.db import SessionLocal, gen_id, utcnow
+from app.shared.errors import DomainError
+from app.shared.serialization import json_value, model_dict
+
+REVIEW_VISIBLE = "visible"
+REVIEW_PENDING = "pending"
+REVIEW_HIDDEN = "hidden"
+
+
+async def _sync_product_rating(db, product_id: str) -> None:
+    """把 visible 评价的评分聚合回写 SPU 列。"""
+    product = await db.get(Product, product_id)
+    if not product:
+        return
+    row = (
+        await db.execute(
+            select(func.avg(MallReview.rating), func.count(MallReview.id))
+            .where(MallReview.product_id == product_id, MallReview.status == REVIEW_VISIBLE)
+        )
+    ).first()
+    avg, count = row or (None, 0)
+    product.avg_rating = round(float(avg or 0), 2)
+    product.review_count = int(count or 0)
+
+
+async def create_review(account_id: str, order_id: str, payload: dict[str, Any]) -> dict[str, Any]:
+    """对已完成订单的指定明细创建评价。"""
+    order_item_id = str(payload.get("order_item_id") or "").strip()
+    rating = int(payload.get("rating", 5))
+    content = str(payload.get("content") or "").strip()
+    images = payload.get("images") if isinstance(payload.get("images"), list) else None
+    if not order_item_id:
+        raise DomainError("VALIDATION_ERROR", "缺少订单明细", 422)
+    if not 1 <= rating <= 5:
+        raise DomainError("VALIDATION_ERROR", "评分必须在 1~5 之间", 422)
+    if not content:
+        raise DomainError("VALIDATION_ERROR", "评价内容不能为空", 422)
+    if len(content) > 1000:
+        raise DomainError("VALIDATION_ERROR", "评价内容不能超过 1000 字", 422)
+
+    async with SessionLocal() as db:
+        async with db.begin():
+            order = await db.get(Order, order_id)
+            if not order or order.account_id != account_id:
+                raise DomainError("MALL_ORDER_NOT_FOUND", "订单不存在", 404)
+            if order.status != states.ORDER_COMPLETED:
+                raise DomainError("MALL_ORDER_NOT_REVIEWABLE", "订单完成后才能评价", 409)
+            item = await db.get(OrderItem, order_item_id)
+            if not item or item.order_id != order.id:
+                raise DomainError("VALIDATION_ERROR", "订单明细不存在", 404)
+            report = compliance_engine.classify(content)
+            review = MallReview(
+                id=gen_id("rev"),
+                order_id=order.id,
+                order_item_id=item.id,
+                product_id=item.product_id,
+                sku_id=item.sku_id or "",
+                account_id=account_id,
+                rating=rating,
+                content=content,
+                images=json_value(images) if images else None,
+                status=REVIEW_PENDING if report.get("blocked") else REVIEW_VISIBLE,
+            )
+            db.add(review)
+            try:
+                await db.flush()
+            except IntegrityError:
+                raise DomainError("MALL_REVIEW_DUPLICATE", "该商品已评价过", 409) from None
+            await _sync_product_rating(db, item.product_id)
+            return model_dict(review)
+
+
+async def list_product_reviews(product_id: str, *, page: int = 1, page_size: int = 10) -> dict[str, Any]:
+    """商品评价列表（仅 visible）+ 评分分布。"""
+    page = max(1, page)
+    page_size = max(1, min(page_size, 50))
+    async with SessionLocal() as db:
+        total = await db.scalar(
+            select(func.count(MallReview.id)).where(MallReview.product_id == product_id, MallReview.status == REVIEW_VISIBLE)
+        )
+        rows = (
+            await db.execute(
+                select(MallReview)
+                .where(MallReview.product_id == product_id, MallReview.status == REVIEW_VISIBLE)
+                .order_by(MallReview.created_at.desc())
+                .offset((page - 1) * page_size)
+                .limit(page_size)
+            )
+        ).scalars().all()
+        distribution = {str(n): 0 for n in range(5, 0, -1)}
+        dist_rows = (
+            await db.execute(
+                select(MallReview.rating, func.count(MallReview.id))
+                .where(MallReview.product_id == product_id, MallReview.status == REVIEW_VISIBLE)
+                .group_by(MallReview.rating)
+            )
+        ).all()
+        for rating, count in dist_rows:
+            distribution[str(rating)] = int(count)
+        product = await db.get(Product, product_id)
+        summary = {
+            "avg_rating": float(product.avg_rating or 0) if product else 0.0,
+            "review_count": int(product.review_count or 0) if product else 0,
+            "distribution": distribution,
+        }
+        return {"items": [model_dict(r) for r in rows], "total": int(total or 0), "page": page, "page_size": page_size, "summary": summary}
+
+
+async def mark_helpful(review_id: str) -> dict[str, Any]:
+    async with SessionLocal() as db:
+        async with db.begin():
+            result = await db.execute(
+                update(MallReview).where(MallReview.id == review_id, MallReview.status == REVIEW_VISIBLE).values(helpful_count=MallReview.helpful_count + 1)
+            )
+            if result.rowcount == 0:
+                raise DomainError("MALL_REVIEW_NOT_FOUND", "评价不存在", 404)
+            review = await db.get(MallReview, review_id)
+            return {"review_id": review_id, "helpful_count": int(review.helpful_count or 0)}
+
+
+async def list_reviews_admin(*, status: str = "", product_id: str = "", page: int = 1, page_size: int = 20) -> dict[str, Any]:
+    async with SessionLocal() as db:
+        stmt = select(MallReview)
+        if status:
+            stmt = stmt.where(MallReview.status == status)
+        if product_id:
+            stmt = stmt.where(MallReview.product_id == product_id)
+        total = await db.scalar(select(func.count()).select_from(stmt.subquery()))
+        rows = (
+            await db.execute(stmt.order_by(MallReview.created_at.desc()).offset((page - 1) * page_size).limit(page_size))
+        ).scalars().all()
+        return {"items": [model_dict(r) for r in rows], "total": int(total or 0), "page": page, "page_size": page_size}
+
+
+async def moderate_review(review_id: str, action: str, reply: str = "") -> dict[str, Any]:
+    """管理端审核：approve（pending → visible）/ hide / show；reply 为商家回复。"""
+    if action not in {"approve", "hide", "show"}:
+        raise DomainError("VALIDATION_ERROR", "action 只能是 approve / hide / show", 422)
+    async with SessionLocal() as db:
+        async with db.begin():
+            review = await db.get(MallReview, review_id)
+            if not review:
+                raise DomainError("MALL_REVIEW_NOT_FOUND", "评价不存在", 404)
+            if action == "approve":
+                review.status = REVIEW_VISIBLE
+            elif action == "hide":
+                review.status = REVIEW_HIDDEN
+            else:
+                review.status = REVIEW_VISIBLE
+            if reply.strip():
+                review.reply = reply.strip()[:1000]
+                review.replied_at = utcnow()
+            await _sync_product_rating(db, review.product_id)
+            return model_dict(review)
+
+
+__all__ = [
+    "REVIEW_VISIBLE",
+    "REVIEW_PENDING",
+    "REVIEW_HIDDEN",
+    "create_review",
+    "list_product_reviews",
+    "mark_helpful",
+    "list_reviews_admin",
+    "moderate_review",
+]

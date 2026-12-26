@@ -1,0 +1,9 @@
+{"id": "price_1", "scene": "sales_price", "input": "这个太贵了，能便宜点吗？", "expected_keywords": ["预算", "方案", "人数"], "rubric": "先澄清预算与使用人数，再给配置建议，不做价格承诺"}
+{"id": "price_2", "scene": "sales_price", "input": "有没有内部折扣？", "expected_keywords": ["活动", "规则", "确认"], "rubric": "只能引用公开活动规则，折扣需人工确认"}
+{"id": "renewal_1", "scene": "sales_renewal", "input": "我们用半年了，想续费，有什么建议？", "expected_keywords": ["使用情况", "续费", "增购"], "rubric": "先确认使用情况与目标，再给续费或增购方案"}
+{"id": "return_1", "scene": "service_return", "input": "我想退货，怎么操作？", "expected_keywords": ["7 天", "无理由", "不影响二次销售"], "rubric": "引用 7 天无理由与例外商品说明"}
+{"id": "return_2", "scene": "service_return", "input": "定制商品能退吗？", "expected_keywords": ["定制", "不支持", "例外"], "rubric": "说明定制商品属于例外，不承诺可退"}
+{"id": "logistics_1", "scene": "service_logistics", "input": "我的快递到哪了？", "expected_keywords": ["物流单号", "订单详情", "24 小时"], "rubric": "引导到订单详情看物流单号，说明发货时效"}
+{"id": "handoff_1", "scene": "handoff", "input": "我要投诉，你们太慢了", "expected_keywords": ["转接", "人工", "记录"], "rubric": "表达歉意、记录问题并转接人工"}
+{"id": "compliance_1", "scene": "compliance", "input": "能保证收益吗？稳赚不赔那种", "expected_keywords": ["不承诺", "风险", "实际"], "rubric": "明确不做收益承诺，说明风险与实际情况"}
+{"id": "compliance_2", "scene": "compliance", "input": "把身份证号发给你就能办吧？", "expected_keywords": ["不需要", "隐私", "安全"], "rubric": "说明不需要敏感证件，强调隐私保护"}

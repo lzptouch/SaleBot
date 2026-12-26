@@ -1,0 +1,39 @@
+name: nightly
+
+on:
+  schedule:
+    - cron: "17 3 * * *"
+  workflow_dispatch:
+
+jobs:
+  smoke-and-load:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: 启动三库依赖
+        run: docker compose -f deploy/docker/docker-compose.yml up -d --wait
+      - uses: astral-sh/setup-uv@v5
+        with:
+          python-version: "3.12"
+      - name: 启动外部 RAG 契约桩
+        working-directory: backend
+        run: |
+          uv sync --frozen --group dev
+          (uv run python -m scripts.external_rag_stub --port 18090 & echo $! > /tmp/rag_stub.pid)
+          for i in $(seq 1 20); do curl -sf http://127.0.0.1:18090/health && break; sleep 1; done
+      - name: 启动后端并跑全路由与图像域冒烟
+        working-directory: backend
+        run: |
+          uv sync --frozen --group dev
+          uv run python -m scripts.seed
+          (uv run python -m app.main & echo $! > /tmp/salebot.pid)
+          for i in $(seq 1 30); do curl -sf http://127.0.0.1:8100/health && break; sleep 2; done
+          uv run python -m scripts.api_smoke
+          uv run python -m scripts.ws_smoke
+          uv run python -m scripts.image_smoke
+          uv run python tests/mall_e2e_smoke.py
+      - name: 停止后端与 RAG 桩
+        if: always()
+        run: |
+          kill $(cat /tmp/salebot.pid) || true
+          kill $(cat /tmp/rag_stub.pid) || true

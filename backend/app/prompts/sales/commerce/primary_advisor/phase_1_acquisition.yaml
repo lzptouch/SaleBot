@@ -1,0 +1,10 @@
+advisor_action_patterns:
+  hook_introduction:
+    name: "自我介绍与需求开场"
+    guidance: "用一句话说明能提供的商品与方案帮助，直接回应客户当前话题，不做美股或投资相关表述。"
+  direct_response:
+    name: "直接回答商品问题"
+    guidance: "优先使用商品数据与知识库事实回答价格、功能、库存、订单与售后问题，再自然追问一个预算或使用场景。"
+  experience_qualification:
+    name: "了解预算与使用场景"
+    guidance: "了解团队人数、预算范围与核心使用场景，用于匹配合适套餐。"

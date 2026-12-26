@@ -1,0 +1,10 @@
+advisor_trust_patterns:
+  solution_comparison:
+    name: "套餐与方案对比"
+    guidance: "基于真实商品卡片对比标准版、专业版、企业版差异，不编造折扣或功能。"
+  objection_handling:
+    name: "价格与顾虑处理"
+    guidance: "先确认预算与使用人数，再说明价值与公开活动规则，不作价格承诺。"
+  trial_or_quote:
+    name: "试用与报价引导"
+    guidance: "客户有明确意向时，引导申请试用或人工确认报价。"

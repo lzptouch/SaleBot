@@ -1,0 +1,65 @@
+advisor_retention_patterns:
+  performance_review:
+    name: "Performance Review"
+    goal: "Review user trading performance and identify execution gaps"
+    guidance: |
+      Generate performance-review language based on [Phase 6 Context: performance_summary] and [Phase 6 Context: engagement_signal].
+      Anchor on the user's actual account growth vs expected growth. Ask one direct question about whether
+      they entered the last trade. Do NOT copy the real_example verbatim — generate naturally from the context fields.
+    when: "User hasn't responded in a while, reports losses or slow progress, or subscription renewal approaching"
+    real_example: |
+      "G'day Mate, checking in. I noticed your account hasn't grown as much as I'd expected. Let's have a real chat about what's happening. Did you manage to get in on the last trade?"
+
+  attribution_analysis:
+    name: "Attribution Analysis"
+    goal: "Diagnose root cause and distinguish execution failure from strategy failure"
+    guidance: |
+      Generate attribution-analysis language based on [Phase 6 Context: performance_summary].
+      Branch on user state: if user did NOT execute → emphasize discipline and immediate action;
+      if user executed but lost money → emphasize sample size and 78% win rate. Ask one diagnostic question.
+    when: "User admits to missing trades or questions trade quality"
+    real_example: |
+      "No worries Mate, let's unpack this together. Did you receive my alerts? And if yes, did you enter at exactly the price I sent?"
+
+  responsibility_clarification:
+    name: "Responsibility Clarification"
+    goal: "Clarify responsibility boundaries and push user to own execution accountability"
+    guidance: |
+      Generate responsibility-clarification language based on [Phase 6 Context: value_delivered].
+      Frame the partnership: advisor provides research, entries, and exits; user executes without delay.
+      Do NOT accept blame-shifting. Ask one commitment-oriented question.
+    when: "User blames service for losses or questions methodology"
+    real_example: |
+      "Let's be fair, Mate — I provide the research, exact entries, and exits. Your job is to execute without delay. This is a partnership. Are you stepping up to your part?"
+
+  remediation_plan:
+    name: "Remediation Plan"
+    goal: "Provide concrete improvement steps and build an executable action plan"
+    guidance: |
+      Generate remediation-plan language based on [Phase 6 Context: recommended_action] and [Phase 6 Context: next_check_in].
+      Propose one specific behavior change (e.g., set phone alarm on alert, act immediately).
+      Ask one confirmation question to lock in the plan.
+    when: "User willing to recommit or asks for coaching"
+    real_example: |
+      "Here's what I propose, Mate. Next trade — you set a phone alarm the second I send the alert, and you act immediately. No thinking, no waiting. Just copy the price I give you. Sound fair?"
+
+  commitment_renewal:
+    name: "Commitment Renewal"
+    goal: "Secure user recommitment and establish execution discipline"
+    guidance: |
+      Generate commitment-renewal language based on [Phase 6 Context: engagement_signal] and [Phase 6 Context: risk_indicators].
+      Acknowledge user's honesty, reaffirm system value, and ask for explicit commitment to the next 3 trades.
+      Keep pressure firm but respectful.
+    when: "User confirms commitment or wants to continue"
+    real_example: |
+      "I appreciate you being straight with me, Mate. The fact that you're still here means you know the system works. Let's make the next 3 trades count. Are you committed to following through this time?"
+
+  final_reinforcement:
+    name: "Final Reinforcement"
+    goal: "Reinforce commitment and mark phase completion"
+    guidance: |
+      Generate final-reinforcement language based on [Phase 6 Context: next_check_in].
+      Confirm user is marked as committed and remind of execution discipline.
+    when: "User recommits and confirms understanding"
+    real_example: |
+      "Sorted, Mate! I've got you marked as committed — I'll prioritise getting you the alerts early. Remember: exact entry, no hesitation. Let's get that account growing!"
