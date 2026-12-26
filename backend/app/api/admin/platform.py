@@ -18,6 +18,7 @@ from app.bootstrap.models import (
 from app.modules.sales import service as sales
 from app.modules.service import service
 from app.platform import memory
+from app.platform.agent import prompt_registry
 from app.platform.audit.service import audit
 from app.platform.identity import service as identity
 from app.platform.identity.auth import require_permission
@@ -362,6 +363,12 @@ async def audit_stats(account: Account = Depends(require_permission("audit:read"
     for item in items:
         by_action[item["action"]] = by_action.get(item["action"], 0) + 1
     return ok({"total": len(items), "by_action": by_action})
+
+
+@router.get("/platform/prompts")
+async def prompts(account: Account = Depends(require_permission("prompt:read"))):
+    """全量提示词版本清单（W5-1）：注册表 + 磁盘扫描，含未版本化模板。"""
+    return ok(prompt_registry.list_prompts())
 
 
 @router.get("/privacy/export")
