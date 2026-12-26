@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 import time
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 import pytest
 from starlette.requests import Request
@@ -398,13 +398,14 @@ async def test_prompt_registry_load_hook_and_full_scan():
     from app.shared import prompts
 
     prompt_registry.clear_registry()
+    prompts.load_prompt.cache_clear()
     prompts.load_prompt("sales/actor")  # 触发加载钩子
     ref = prompt_registry.get("sales/actor")
-    assert ref is not None and ref.versioned is False and ref.domain == "sales"  # 现有 YAML 未声明版本
+    assert ref is not None and ref.versioned is True and ref.domain == "sales"  # W1-1 起 sales 模板带版本
 
     data = prompt_registry.list_prompts()
-    assert data["total"] >= 20 and data["versioned"] == 0  # 全部为未版本化（W1 补齐）
-    assert any(p["ref"] == "sales/actor" for p in data["prompts"])
+    assert data["total"] >= 20 and data["versioned"] == 15  # 15 个销售模板已声明版本（W1-1）
+    assert any(p["ref"] == "sales/actor@v1" for p in data["prompts"])
 
 
 @pytest.mark.asyncio
@@ -599,3 +600,113 @@ async def test_efficiency_metrics_with_fixture(closed_session_with_messages):
     assert data["csat_avg"] is not None
     agent_row = next((a for a in data["by_agent"] if a["agent_id"] == closed_session_with_messages["agent_id"]), None)
     assert agent_row is not None and agent_row["handled"] >= 1 and agent_row["csat_avg"] == 5.0
+
+
+# ---------- W1 销售域：prompt 版本绑定 / 迁移表外置热更新 / 阶段停留时长 ----------
+
+
+@pytest.mark.asyncio
+async def test_prompt_scope_binds_version_to_llm_usage():
+    from app.shared import prompts
+    from app.shared.context import prompt_ref_var
+
+    prompts.load_prompt("sales/actor")  # 触发版本登记
+    assert prompt_ref_var.get("") == ""
+    with prompts.prompt_scope("sales/actor"):
+        assert prompt_ref_var.get("") == "sales/actor@v1"
+    assert prompt_ref_var.get("") == ""
+    # 旧别名解析到同一 path_key
+    with prompts.prompt_scope("sales_actor"):
+        assert prompt_ref_var.get("") == "sales/actor@v1"
+    # 未版本化模板返回空串
+    with prompts.prompt_scope("service/answer"):
+        assert prompt_ref_var.get("") == ""
+
+
+def test_phase_graph_validation_rules():
+    from app.modules.sales.guards.phase_graph_config import builtin_graph, validate_graph
+    from app.shared.errors import DomainError
+
+    builtin = {src: list(dsts) for src, dsts in builtin_graph().items()}
+    # 未知阶段
+    with pytest.raises(DomainError):
+        validate_graph({"NOPE": ["RETENTION"], **builtin})
+    with pytest.raises(DomainError):
+        validate_graph({"ACQUISITION": ["NOPE"], **{k: v for k, v in builtin.items() if k != "ACQUISITION"}})
+    # 结构非法
+    with pytest.raises(DomainError):
+        validate_graph(["not-a-dict"])
+    with pytest.raises(DomainError):
+        validate_graph({"ACQUISITION": "RETENTION", **{k: v for k, v in builtin.items() if k != "ACQUISITION"}})
+    # 缺失内置默认边
+    trimmed = {k: [d for d in v if d != "TRUST_BUILDING"] for k, v in builtin.items()}
+    with pytest.raises(DomainError):
+        validate_graph(trimmed)
+    # 新增边允许（ACQUISITION→RETENTION 非内置边）
+    extended = {**builtin, "ACQUISITION": [*builtin.get("ACQUISITION", []), "RETENTION"]}
+    assert "RETENTION" in validate_graph(extended)["ACQUISITION"]
+
+
+@pytest.mark.asyncio
+async def test_phase_graph_externalized_hot_reload():
+    from app.bootstrap.models import SystemConfig
+    from app.modules.sales import phase
+    from app.modules.sales.guards import phase_graph_config
+    from app.shared.db import SessionLocal
+
+    builtin = {src: list(dsts) for src, dsts in phase_graph_config.builtin_graph().items()}
+    try:
+        # 初始：无配置 → 内置默认，非法跳转仍被拦截
+        await phase_graph_config.reload_graph(force=True)
+        assert phase_graph_config.current_state()["source"] == "builtin"
+        assert not phase.can_transition("ACQUISITION", "RETENTION")
+
+        # 外置新增边 → 保存并热刷新后立即生效（无需重启）
+        extended = {**builtin, "ACQUISITION": [*builtin.get("ACQUISITION", []), "RETENTION"]}
+        state = await phase_graph_config.save_graph(extended)
+        assert state["source"] == "config"
+        assert phase.can_transition("ACQUISITION", "RETENTION")
+        assert "RETENTION" in phase.allowed_next("ACQUISITION")
+
+        # 非法配置（缺内置边）落库前即被拒
+        from app.shared.errors import DomainError
+
+        with pytest.raises(DomainError):
+            await phase_graph_config.save_graph({"RETENTION": []})
+
+        # 直接写入坏配置行 → 运行时回退内置默认并记录错误
+        async with SessionLocal() as db:
+            row = await db.get(SystemConfig, phase_graph_config.CONFIG_KEY)
+            row.config_value = "{broken json"
+            await db.commit()
+        state = await phase_graph_config.reload_graph(force=True)
+        assert state["source"] == "builtin" and state["error"]
+        assert not phase.can_transition("ACQUISITION", "RETENTION")
+    finally:
+        async with SessionLocal() as db:
+            row = await db.get(SystemConfig, phase_graph_config.CONFIG_KEY)
+            if row is not None:
+                await db.delete(row)
+            await db.commit()
+        await phase_graph_config.reload_graph(force=True)
+    assert phase_graph_config.current_state()["source"] == "builtin"
+
+
+def test_phase_dwell_computation_from_history():
+    from app.modules.sales.phase import compute_dwell
+
+    t0 = datetime(2026, 12, 26, 10, 0, 0, tzinfo=UTC)
+    history = [
+        {"target": "ACQUISITION", "at": t0.isoformat()},
+        {"target": "TRUST_BUILDING", "at": (t0 + timedelta(seconds=100)).isoformat()},
+        {"target": "INITIAL_CONVERSION", "at": (t0 + timedelta(seconds=250)).isoformat()},
+    ]
+    now = t0 + timedelta(seconds=400)
+    result = compute_dwell(history, now=now)
+    assert result["dwell_seconds"] == {"ACQUISITION": 100.0, "TRUST_BUILDING": 150.0, "INITIAL_CONVERSION": 150.0}
+    assert result["current_phase"] == "INITIAL_CONVERSION"
+    assert result["current_entered_at"] == history[-1]["at"]
+    # 坏时间戳跳过；空历史返回空
+    broken = compute_dwell([{"target": "X", "at": "not-a-time"}, {"target": "RETENTION", "at": t0.isoformat()}], now=now)
+    assert broken["dwell_seconds"] == {"RETENTION": (now - t0).total_seconds()}
+    assert compute_dwell([], now=now)["current_phase"] == ""

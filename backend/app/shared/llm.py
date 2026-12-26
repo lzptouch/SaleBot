@@ -29,7 +29,7 @@ import httpx
 
 from app.shared.config import config as config_ns
 from app.shared.config import settings
-from app.shared.context import account_id_var, trace_id_var
+from app.shared.context import account_id_var, prompt_ref_var, trace_id_var
 from app.shared.metrics import inc, observe
 from app.shared.mongo import collection
 
@@ -694,6 +694,7 @@ class LLMGateway:
             "model": result.model,
             "scene": scene,
             "modality": modality,
+            "prompt_version": prompt_ref_var.get(""),
             "input_tokens": result.input_tokens,
             "output_tokens": result.output_tokens,
             "cost_per_1k_input": spec.cost_per_1k_input,

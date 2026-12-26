@@ -19,7 +19,10 @@ async def plan_strategy(*, text: str, intent: dict[str, Any], current_phase: str
         allowed_phases=", ".join(allowed_phases),
         memory_context=memory_context or "（无）",
     )
-    data, usage = await llm_core.get_gateway().chat_json(scene="strategy", messages=messages, max_tokens=700)
+    from app.shared.prompts import prompt_scope
+
+    with prompt_scope("sales/strategy"):
+        data, usage = await llm_core.get_gateway().chat_json(scene="strategy", messages=messages, max_tokens=700)
     persona = _text(data.get("persona_id"))
     target = _text(data.get("target_phase")).upper()
     points = [str(x).strip() for x in (data.get("key_points") or []) if str(x).strip()][:4]
@@ -65,7 +68,10 @@ async def generate_sales_answer(
         speech_examples=speech_examples or "（无）",
         correction_instruction=correction_instruction,
     )
-    data, usage = await llm_core.get_gateway().chat_json(scene="answer", messages=messages, temperature=0.3, max_tokens=900)
+    from app.shared.prompts import prompt_scope
+
+    with prompt_scope("sales/actor"):
+        data, usage = await llm_core.get_gateway().chat_json(scene="answer", messages=messages, temperature=0.3, max_tokens=900)
     answer = _text(data.get("answer"))
     if not answer:
         raise llm_core.LLMFormatError("销售回答为空", retryable=True)

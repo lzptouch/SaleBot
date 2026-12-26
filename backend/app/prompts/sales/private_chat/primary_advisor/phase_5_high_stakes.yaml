@@ -1,3 +1,4 @@
+version: "sales/private_chat/primary_advisor/phase_5_high_stakes@v1"
 advisor_high_stakes_patterns:
   scarcity_emphasis:
     name: "Scarcity Emphasis"

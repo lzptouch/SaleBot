@@ -35,7 +35,7 @@ class PromptRef(BaseModel):
 
     domain: str = Field(..., examples=["sales"])
     name: str = Field(..., examples=["private_chat/primary_advisor/phase_1_acquisition"])
-    version: str = Field("", description="未版本化时为空串")
+    version: str = Field("", description="完整声明串（<domain>/<name>@vN），未版本化为空串")
     versioned: bool = Field(False, description="YAML 是否声明了合法 version")
 
     @property
@@ -44,7 +44,8 @@ class PromptRef(BaseModel):
 
     @property
     def ref(self) -> str:
-        return f"{self.full_key}@{self.version}" if self.versioned else self.full_key
+        """完整版本引用（YAML 声明原样，如 sales/actor@v1）；未版本化返回 path_key。"""
+        return self.version if self.versioned else self.full_key
 
     def to_dict(self) -> dict[str, Any]:
         return {"domain": self.domain, "name": self.name, "version": self.version, "versioned": self.versioned, "ref": self.ref}

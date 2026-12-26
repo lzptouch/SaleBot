@@ -1,3 +1,4 @@
+version: "sales/commerce/primary_advisor/phase_1_acquisition@v1"
 advisor_action_patterns:
   hook_introduction:
     name: "自我介绍与需求开场"

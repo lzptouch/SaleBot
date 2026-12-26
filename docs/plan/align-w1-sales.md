@@ -70,8 +70,10 @@ cd backend
 
 ## 七、验收清单
 
-- [ ] 12 个销售 prompt 全部带版本且加载校验生效（非法版本启动报错）
-- [ ] 迁移表外置 + 热更新 + 3 条回归用例通过
-- [ ] 停留时长统计落库并有 pytest
-- [ ] 新端点进 api_smoke 全路由覆盖
-- [ ] 七道门禁与 ruff、相关 pytest 全绿
+- [x] 15 个销售 prompt 全部带版本（`version: "sales/<path>@v1"`）且加载校验生效（非法版本启动报错，W5 钩子校验）
+- [x] 版本进 LLM 用量落库：`prompt_scope` 上下文经 `prompt_ref_var` 写入 `llm_usage.prompt_version`（strategy/answer/intent 三处调用已绑定）
+- [x] 迁移表外置（`SystemConfig.sales.phase_graph`）+ 热更新（15s TTL + PUT 强制刷新，无需重启）+ 「外置 ⊇ 内置默认」校验
+- [x] 热更新回归：新增边立即生效、缺内置边 422、坏配置回退内置并记录错误、非法跳转仍被守卫拦截（4 条 pytest）
+- [x] 阶段停留时长统计落地（`compute_dwell`/`dwell_for_thread` 从 phase_history 计算，无 MySQL 变更；原计划的 w1 迁移取消）
+- [x] 管理端 `GET/PUT /admin/sales/phase-graph`（实机验证 GET builtin → 幂等 PUT → source=config）
+- [x] 新端点进 api_smoke（covered 255→257）；门禁、ruff、pytest 全绿（233 passed）

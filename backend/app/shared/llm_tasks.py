@@ -50,7 +50,10 @@ def _confidence(value: Any, default: float = 0.5) -> float:
 async def analyze_intent(*, text: str, account_id: str, history: str, memory_context: str, domain: str = "sales") -> dict[str, Any]:
     prompt_name = "service/intent" if domain == "service" else "sales/intent"
     messages = build_messages(prompt_name, text=_isolate(text, source="user"), account_id=account_id, history=history or "（无）", memory_context=memory_context or "（无）")
-    data, usage = await llm_core.get_gateway().chat_json(scene="intent", messages=messages, max_tokens=700)
+    from app.shared.prompts import prompt_scope
+
+    with prompt_scope(prompt_name):
+        data, usage = await llm_core.get_gateway().chat_json(scene="intent", messages=messages, max_tokens=700)
     intent = _text(data.get("primary_intent"), "general").lower()
     llm_requires_human = bool(data.get("requires_human", False))
     facts = []

@@ -1,3 +1,4 @@
+version: "sales/private_chat/primary_advisor/phase_2_trust_building@v1"
 advisor_trust_patterns:
   research_credibility:
     name: "Research Credibility"

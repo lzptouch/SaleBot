@@ -1,3 +1,4 @@
+version: "sales/private_chat/primary_advisor/phase_4_value_expansion@v1"
 advisor_expansion_patterns:
   profit_celebration:
     name: "Profit Celebration"

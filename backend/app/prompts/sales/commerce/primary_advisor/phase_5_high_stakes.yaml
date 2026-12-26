@@ -1,3 +1,4 @@
+version: "sales/commerce/primary_advisor/phase_5_high_stakes@v1"
 advisor_high_stakes_patterns:
   escalation:
     name: "高风险诉求转人工"
