@@ -58,6 +58,9 @@ cd backend
 .venv/bin/python scripts/check_module_imports.py    # 模块可导入性
 ```
 
+> 注意：测试直连开发库（MySQL/Mongo/Redis）。运行 pytest 期间请勿同时启动 `app.main`
+> （后台调度器的 outbox 消费者会竞争消费测试事件）；CI 中两者始终分离运行，无此问题。
+
 前端：
 
 ```bash
