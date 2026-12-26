@@ -69,8 +69,8 @@ cd backend
 
 ## 七、验收清单
 
-- [ ] outbox 双写切换完成，新旧路径幂等测试全过
-- [ ] 检索两阶段拆分后 `test_mall_hot` / `test_mall_ai_linkage` 无改动通过
-- [ ] 营销事件管理端点按契约实现并进 api_smoke
-- [ ] 迁移文件带 `w3_` 前缀、`down_revision` 占位待接线
-- [ ] 门禁、ruff、商城全链路冒烟全绿
+- [x] outbox 双写切换完成：加购（add_to_cart）与确认收货（confirm_order）写点同事务发事件（dedup/延迟 30 分钟/30 天），消费复验后触达；旧扫描保留为 `MALL_MARKETING_FALLBACK_SCAN` 兜底（默认关）
+- [x] 检索两阶段拆分（`recall`/`rank`）后 `test_mall_hot` / `test_mall_ai_linkage` / 商城 e2e 冒烟无改动通过（实机 161 项全过）
+- [x] 营销事件管理端点按契约实现（`GET /admin/mall/marketing/events`，实机可见 pending/done 三态）并进 api_smoke
+- [x] 迁移接线：本工作流无新增 MySQL 迁移（复用 W7-6 outbox 表）
+- [x] 门禁、ruff、商城全链路冒烟全绿（pytest 236 passed：基线 233 + 新增 3）

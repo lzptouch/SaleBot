@@ -31,13 +31,13 @@ def product_card(product: Product) -> dict[str, Any]:
     }
 
 
-async def search_products(query: str, *, category_id: str = "", limit: int = 4) -> list[dict[str, Any]]:
-    """按关键字检索在售商品，返回统一商品卡列表。
+async def recall(query: str, *, category_id: str = "", limit: int = 4) -> list[dict[str, Any]]:
+    """召回阶段：候选商品卡（多路合一，默认 SQL 关键字匹配，ES 开关保持原降级语义）。
 
-    无关键字时退化为按销量排序的热销推荐（供 AI 兜底推荐场景使用）。
+    W3-2：从 ``search_products`` 拆出的第一阶段；后续接入向量/学习召回只改这里，
+    ``rank`` 与调用方契约不变。
     """
     limit = max(1, min(limit, 10))
-    # P2 检索后端开关：es 后端配置外部检索服务；未配置 URL 时降级 sql（沿用降级哲学）
     from app.shared.config import settings
 
     if settings.mall_search_backend == "es" and settings.mall_search_es_url:
@@ -45,6 +45,24 @@ async def search_products(query: str, *, category_id: str = "", limit: int = 4) 
         if cards is not None:
             return cards
     return await _search_sql(query, category_id=category_id, limit=limit)
+
+
+async def rank(query: str, cards: list[dict[str, Any]], *, limit: int = 4) -> list[dict[str, Any]]:
+    """排序阶段：默认保持召回顺序（SQL 已按销量/浏览排序）。
+
+    为后续两阶段推荐（学习排序）预留的接缝：替换本实现即可，上游契约不变。
+    """
+    limit = max(1, min(limit, 10))
+    return cards[:limit]
+
+
+async def search_products(query: str, *, category_id: str = "", limit: int = 4) -> list[dict[str, Any]]:
+    """按关键字检索在售商品，返回统一商品卡列表（召回 → 排序 两阶段）。
+
+    无关键字时退化为按销量排序的热销推荐（供 AI 兜底推荐场景使用）。
+    """
+    candidates = await recall(query, category_id=category_id, limit=limit)
+    return await rank(query, candidates, limit=limit)
 
 
 async def _search_es(query: str, *, limit: int) -> list[dict[str, Any]] | None:

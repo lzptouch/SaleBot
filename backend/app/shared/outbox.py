@@ -60,19 +60,23 @@ def registered_handlers() -> list[str]:
     return sorted(_HANDLERS)
 
 
-async def publish(event_type: str, payload: dict[str, Any], dedup_key: str = "") -> bool:
-    """独立会话发布一条 outbox 事件；dedup_key 冲突返回 False（幂等忽略）。"""
+async def publish(event_type: str, payload: dict[str, Any], dedup_key: str = "", delay_seconds: int = 0) -> bool:
+    """独立会话发布一条 outbox 事件；dedup_key 冲突返回 False（幂等忽略）。
+
+    ``delay_seconds`` 让事件在指定秒数后才可被消费（定时/延迟触达，如营销提醒）。
+    """
     async with SessionLocal() as db:
-        inserted = await publish_in_session(db, event_type, payload, dedup_key=dedup_key)
+        inserted = await publish_in_session(db, event_type, payload, dedup_key=dedup_key, delay_seconds=delay_seconds)
         await db.commit()
         return inserted
 
 
-async def publish_in_session(db, event_type: str, payload: dict[str, Any], dedup_key: str = "") -> bool:
+async def publish_in_session(db, event_type: str, payload: dict[str, Any], dedup_key: str = "", delay_seconds: int = 0) -> bool:
     """在同一事务会话内发布（与业务写入同事务提交）。
 
     使用 MySQL ``INSERT IGNORE``：dedup_key 冲突的行被静默忽略并返回 False，
-    不会破坏调用方业务事务。经底层连接执行以拿到真实 rowcount。
+    不会破坏调用方业务事务。经底层连接执行以拿到真实 rowcount；
+    插入成功且带延迟时同事务设置 next_retry_at（到点才可被消费）。
     """
     conn = await db.connection()
     result = await conn.execute(
@@ -83,7 +87,15 @@ async def publish_in_session(db, event_type: str, payload: dict[str, Any], dedup
             "dedup_key": dedup_key or f"auto-{uuid.uuid4().hex}",
         },
     )
-    return result.rowcount > 0
+    if not result.rowcount:
+        return False
+    if delay_seconds > 0:
+        await conn.execute(
+            update(OutboxEvent)
+            .where(OutboxEvent.id == result.lastrowid)
+            .values(next_retry_at=datetime.now(UTC).replace(tzinfo=None) + timedelta(seconds=delay_seconds))
+        )
+    return True
 
 
 async def claim_batch(batch_size: int = 0) -> list[OutboxEvent]:
@@ -112,12 +124,12 @@ async def _settle(event_id: int, *, status: str, attempts: int, error: str = "")
         await db.commit()
 
 
-async def run_outbox_consumer() -> dict[str, int]:
+async def run_outbox_consumer(batch_size: int = 0) -> dict[str, int]:
     """消费一轮 outbox（注册为后台任务）；handler 缺失视为死信。"""
     from app.shared.config import settings
 
     stats = {"done": 0, "retry": 0, "dead": 0, "no_handler": 0}
-    for event in await claim_batch():
+    for event in await claim_batch(batch_size or settings.outbox_batch_size):
         handler = _HANDLERS.get(event.event_type)
         if handler is None:
             await _settle(event.id, status=OUTBOX_STATUS_DEAD, attempts=event.attempts + 1, error="no_handler")

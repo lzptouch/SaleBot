@@ -193,6 +193,8 @@ class Settings:
     audit_forward_sinks: str = field(default_factory=lambda: os.getenv("AUDIT_FORWARD_SINKS", ""))
     # W2-1 质检评分卡：坐席首响 SLA（秒），超时扣罚
     service_quality_first_response_sla_seconds: int = field(default_factory=lambda: _int("SERVICE_QUALITY_FIRST_RESPONSE_SLA_SECONDS", 120))
+    # W3-1 营销自动化兜底扫描：false（默认）走事件驱动 outbox；true 恢复轮询扫描
+    mall_marketing_fallback_scan: bool = field(default_factory=lambda: _bool("MALL_MARKETING_FALLBACK_SCAN", False))
     rag_failure_handoff_threshold: int = field(default_factory=lambda: _int("RAG_FAILURE_HANDOFF_THRESHOLD", 2))
     prompt_isolation_enabled: bool = field(default_factory=lambda: _bool("PROMPT_ISOLATION_ENABLED", True))
     injection_tag_enabled: bool = field(default_factory=lambda: _bool("INJECTION_TAG_ENABLED", True))

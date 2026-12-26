@@ -59,6 +59,10 @@ async def add_to_cart(account_id: str, sku_id: str, quantity: int = 1) -> dict[s
                 )
                 db.add(row)
             await db.flush()
+            # W3-1：加购提醒事件与加购同事务发布（dedup 按天，30 分钟后到点复验触达）
+            from app.modules.mall import remind
+
+            await remind.publish_cart_remind_trigger(db, account_id)
             return _cart_item_data(db, row)
 
 
@@ -244,7 +248,12 @@ async def confirm_order(order_id: str, account_id: str) -> dict[str, Any]:
             order.status = states.ORDER_COMPLETED
             order.completed_at = utcnow()
             await db.flush()
-            return {"order": model_dict(order)}
+            order_data = model_dict(order)
+            # W3-1：复购唤醒事件与订单完成同事务发布（延迟 30 天投递，dedup 按订单）
+            from app.modules.mall import remind
+
+            await remind.publish_repurchase_remind(db, order)
+    return {"order": order_data}
 
 
 async def refund_order(order_id: str, reason: str = "") -> dict[str, Any]:
