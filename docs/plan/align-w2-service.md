@@ -59,6 +59,7 @@ WFM 排班、WhatsApp/微信真实渠道接入（适配器接口已预留）、�
 | 指标 `salebot_service_fcr` 等 4 个 | 指标注册门禁 | W7 |
 | WS 新增事件 `service.suggestion`（P1） | WS 事件命名空间 | W7（仅命名备案） |
 | 迁移 `w2_service_quality.py`（会话表加质检分列） | 单头线性接线 | W7（集成窗口） |
+| `shared/llm_tasks._enrich_citations` 按 score 降序排序（W2-4） | 共享呈现 helper（销售/客服共用），无签名变化 | 已实施：排序行为对两域一致生效 |
 
 ## 六、验收命令
 
@@ -73,8 +74,9 @@ cd backend
 
 ## 七、验收清单
 
-- [ ] 评分卡 4 类规则生效，会话质检分可查询可排序
-- [ ] 渠道适配器接口落地，widget/邮件行为回归通过
-- [ ] 效率指标口径与 `/admin/service/efficiency` 实现一致并有 pytest
-- [ ] RAG 引用分数透出到 WS 消息扩展位
-- [ ] 新端点进 api_smoke；ruff、pytest、门禁全绿
+- [x] 评分卡 4 类规则生效，会话质检分可查询可排序（`GET /service/quality/{session_id}` + `GET /service/quality-board`，实机验证）
+- [x] 渠道适配器接口落地（`channels.py` ChannelAdapter + widget/email 两适配器），widget/邮件行为回归通过（邮件 webhook 实机走通适配器 pipeline）
+- [x] 效率指标口径与 `/admin/service/efficiency` 实现一致并有 pytest（实机返回真实数据：FCR/首响/CSAT/按坐席切片）
+- [x] RAG 引用分数透出到消息扩展位（score 全链路已有，`_enrich_citations` 改为按相关度降序并补测试）
+- [x] 新端点进 api_smoke（实测 3 个新端点全部覆盖，covered 252→255）
+- [x] 门禁、ruff、pytest 全绿（229 passed：基线 225 + 新增 4）

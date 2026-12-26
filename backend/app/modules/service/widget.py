@@ -17,7 +17,6 @@ from typing import Any
 from sqlalchemy import select
 
 from app.bootstrap.models import Account, CustomerProfile, ServiceSession
-from app.platform.audit.service import audit
 from app.platform.identity.auth import hash_password
 from app.shared.config import settings
 from app.shared.db import SessionLocal, gen_id, utcnow
@@ -118,22 +117,7 @@ async def send_email_outbound(to_email: str, subject: str, text: str) -> dict[st
 
 
 async def handle_inbound_email(payload: dict[str, Any], token: str) -> dict[str, Any]:
-    from app.modules.service import service
+    """邮件入站：委托渠道适配器 pipeline（W2-2），行为与适配器抽象前保持一致。"""
+    from app.modules.service.channels import process_inbound
 
-
-    verify_channel_token(token)
-    sender = str(payload.get("from_email") or payload.get("from") or "").strip().lower()
-    if "@" not in sender or len(sender) > 255:
-        raise DomainError("VALIDATION_ERROR", "发件人邮箱非法", 422)
-    subject = str(payload.get("subject") or "邮件咨询")[:120]
-    text = str(payload.get("text") or "").strip()[:4000]
-    if not text:
-        raise DomainError("VALIDATION_ERROR", "邮件正文为空", 422)
-    digest = hashlib.sha256(sender.encode()).hexdigest()[:16]
-    account = await get_or_create_guest(digest, sender.split("@", 1)[0], prefix="email")
-    session = await get_or_create_channel_session(account, channel="email")
-    await audit("system", "system", "channel.email.inbound", "service_session", session.id, after={"from": sender})
-    result = await service.request_service_message(account, session.id, text)
-    reply = (result.get("message") or {}).get("content", "")
-    delivery = await send_email_outbound(sender, f"Re: {subject}", reply) if reply else {"sent": False}
-    return {"session_id": session.id, "status": result.get("status"), "reply": reply, "delivery": delivery}
+    return await process_inbound("email", payload, token)

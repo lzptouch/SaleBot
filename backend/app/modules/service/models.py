@@ -39,6 +39,7 @@ class ServiceSession(Base, TimestampMixin):
     last_active: Mapped[datetime] = mapped_column(DATETIME(fsp=3), default=utcnow)
     close_reason: Mapped[str] = mapped_column(String(255), default="")
     summary: Mapped[dict | None] = mapped_column(JSON)
+    quality: Mapped[dict | None] = mapped_column(JSON)
     csat_response_id: Mapped[str | None] = mapped_column(String(64))
     ticket_id: Mapped[str | None] = mapped_column(String(64))
 

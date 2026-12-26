@@ -191,6 +191,8 @@ class Settings:
     outbox_max_attempts: int = field(default_factory=lambda: _int("OUTBOX_MAX_ATTEMPTS", 5))
     # W5-3 审计推送：SIEM/Webhook sink 列表（JSON 数组或逗号分隔；空 = 不推送）
     audit_forward_sinks: str = field(default_factory=lambda: os.getenv("AUDIT_FORWARD_SINKS", ""))
+    # W2-1 质检评分卡：坐席首响 SLA（秒），超时扣罚
+    service_quality_first_response_sla_seconds: int = field(default_factory=lambda: _int("SERVICE_QUALITY_FIRST_RESPONSE_SLA_SECONDS", 120))
     rag_failure_handoff_threshold: int = field(default_factory=lambda: _int("RAG_FAILURE_HANDOFF_THRESHOLD", 2))
     prompt_isolation_enabled: bool = field(default_factory=lambda: _bool("PROMPT_ISOLATION_ENABLED", True))
     injection_tag_enabled: bool = field(default_factory=lambda: _bool("INJECTION_TAG_ENABLED", True))

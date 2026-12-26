@@ -482,3 +482,120 @@ async def test_fact_conflict_semantics_version_chain():
     e4 = await store.apply(FactOperation.DELETE, **base)
     assert e4.status == FactStatus.RETRACTED  # R4 显式撤回，不产生新版本
     assert [e for e in await store.get_active("per_advocate", fans_id) if e.fact_key == "budget"] == []
+
+
+# ---------- W2 客服域：渠道适配器 / 质检评分卡 / 效率指标 / 引用相关度 ----------
+
+
+def test_channel_adapters_normalize_and_render():
+    from app.modules.service.channels import EmailAdapter, WidgetAdapter, get_adapter, list_channels
+
+    assert list_channels() == ["email", "widget"]
+
+    email = EmailAdapter()
+    msg = email.normalize_inbound({"from": "Foo@Example.com", "subject": "订单问题", "text": "  查询订单  "})
+    assert msg.visitor_key and msg.display_name == "foo" and msg.subject == "订单问题"
+    assert email.identity_map(msg) == ("email", msg.visitor_key)
+    render = email.render_outbound("回复内容", msg)
+    assert render.subject == "Re: 订单问题" and render.text == "回复内容"
+
+    # 入站校验保持与原行为一致
+    with pytest.raises(DomainError):
+        EmailAdapter().normalize_inbound({"from": "not-an-email", "text": "x"})
+    with pytest.raises(DomainError):
+        EmailAdapter().normalize_inbound({"from": "a@b.com", "text": ""})
+
+    widget = WidgetAdapter()
+    wmsg = widget.normalize_inbound({"visitor_id": "v_abcdef123", "display_name": "访客甲", "text": "你好"})
+    assert widget.identity_map(wmsg) == ("widget", "v_abcdef123")
+    assert widget.render_outbound("答", wmsg).text == "答"
+    with pytest.raises(DomainError):
+        widget.normalize_inbound({"visitor_id": "bad id!", "text": "x"})
+
+    assert get_adapter("email").channel == "email"
+    with pytest.raises(DomainError):
+        get_adapter("sms")
+
+
+def test_enrich_citations_sorted_by_relevance():
+    from app.shared.llm_tasks import _enrich_citations
+
+    chunks = [
+        {"doc_id": "d1", "chunk_id": "c1", "title": "A", "content": "x", "score": 0.61},
+        {"doc_id": "d2", "chunk_id": "c2", "title": "B", "content": "y", "score": 0.93},
+        {"doc_id": "d3", "chunk_id": "c3", "title": "C", "content": "z", "score": 0.12},
+    ]
+    enriched = _enrich_citations([{"doc_id": "d1"}, {"doc_id": "d2"}, {"doc_id": "d3"}], chunks)
+    assert [c["doc_id"] for c in enriched] == ["d2", "d1", "d3"]  # 按相关度降序
+    assert enriched[0]["score"] == 0.93
+
+
+@pytest.fixture
+async def closed_session_with_messages():
+    """构造已关闭会话 + BOT/坐席消息 + CSAT，供质检评分与效率指标使用。"""
+    from app.bootstrap.models import CsatResponse, ServiceMessage, ServiceSession
+    from app.shared.db import SessionLocal, gen_id, utcnow
+
+    uid = f"ut-{time.time_ns()}"
+    session = ServiceSession(
+        id=gen_id("sess"),
+        account_id=f"acc_{uid}",
+        channel="web",
+        stage="closing",
+        status="closed",
+        handoff_at=utcnow(),
+        assigned_at=utcnow(),
+        assignee_id=f"agent_{uid}",
+        close_reason="resolve",
+    )
+    msgs = [
+        ServiceMessage(id=gen_id("msg"), session_id=session.id, seq=1, sender_role="user", sender_id=session.account_id, content="我要退款"),
+        ServiceMessage(id=gen_id("msg"), session_id=session.id, seq=2, sender_role="bot", sender_id="bot", content="正在核实订单"),
+        ServiceMessage(id=gen_id("msg"), session_id=session.id, seq=3, sender_role="agent", sender_id=session.assignee_id, content="已为您提交退款申请"),
+    ]
+    csat = CsatResponse(id=gen_id("csr"), domain="service", ref_id=session.id, account_id=session.account_id, agent_id=session.assignee_id, score=5)
+    async with SessionLocal() as db:
+        db.add(session)
+        db.add_all(msgs)
+        db.add(csat)
+        await db.commit()
+    return {"session_id": session.id, "account_id": session.account_id, "agent_id": session.assignee_id}
+
+
+@pytest.mark.asyncio
+async def test_quality_score_session_rules(closed_session_with_messages):
+    from app.modules.service.quality import QUALITY_RULES_VERSION, score_session
+
+    quality = await score_session(closed_session_with_messages["session_id"])
+    assert quality is not None
+    assert quality["score"] == 100 and quality["rules_version"] == QUALITY_RULES_VERSION
+    rules = {item["rule"]: item for item in quality["items"]}
+    assert set(rules) == {"first_response", "transfers", "sensitive", "csat"}
+    assert all(item["passed"] for item in quality["items"])
+    # 幂等：二次评分返回既有结果
+    again = await score_session(closed_session_with_messages["session_id"])
+    assert again["score"] == 100
+
+    # 未关闭会话不评分
+    from app.bootstrap.models import ServiceSession
+    from app.shared.db import SessionLocal, gen_id
+
+    open_session = ServiceSession(id=gen_id("sess"), account_id="acc_open_ut", status="active")
+    async with SessionLocal() as db:
+        db.add(open_session)
+        await db.commit()
+    assert await score_session(open_session.id) is None
+
+
+@pytest.mark.asyncio
+async def test_efficiency_metrics_with_fixture(closed_session_with_messages):
+    from app.modules.service.efficiency import compute_efficiency
+
+    data = await compute_efficiency(days=7)
+    assert data["closed_total"] >= 1
+    assert data["fcr"] is not None and 0.0 <= data["fcr"] <= 1.0
+    assert data["first_response_seconds"] is not None
+    assert data["avg_resolution_seconds"] is not None
+    assert data["csat_avg"] is not None
+    agent_row = next((a for a in data["by_agent"] if a["agent_id"] == closed_session_with_messages["agent_id"]), None)
+    assert agent_row is not None and agent_row["handled"] >= 1 and agent_row["csat_avg"] == 5.0

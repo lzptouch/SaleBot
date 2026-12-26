@@ -393,9 +393,10 @@ async def close_session(account: Account, session_id: str, reason: str = "用户
         await pool_service.release_agent_capacity(release_agent_id)
         await pool_service.dispatch_queued()
     await manager.send_account(session.account_id, ws_event("session.closed", "service", {"session_id": session_id, "reason": reason}))
-    from app.modules.service.quality import fire_and_forget_summary
+    from app.modules.service.quality import fire_and_forget_quality_score, fire_and_forget_summary
 
     fire_and_forget_summary(session_id)
+    fire_and_forget_quality_score(session_id)
     await memory.record_event(
         domain="service",
         ref_id=session_id,

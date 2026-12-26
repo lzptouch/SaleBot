@@ -98,6 +98,8 @@ def _enrich_citations(raw: Any, chunks: list[dict[str, Any]]) -> list[dict[str, 
             enriched.append(item)
     if not enriched and chunks:
         enriched.append(dict(chunks[0]))
+    # W2-4：按相关度降序透出（用户端据此展示引用可信度；score 缺省排最后）
+    enriched.sort(key=lambda c: float(c.get("score") or 0.0), reverse=True)
     return enriched[:5]
 
 
