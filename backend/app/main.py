@@ -18,6 +18,7 @@ from app.shared import metrics
 from app.shared.config import settings
 from app.shared.context import trace_id_var
 from app.shared.errors import DomainError, register_errors
+from app.shared.ratelimit import RateLimitMiddleware
 from app.shared.redis_client import redis_client
 from app.shared.ws import manager
 
@@ -57,6 +58,10 @@ async def trace_middleware(request: Request, call_next):
     if settings.env == "prod":
         response.headers["Strict-Transport-Security"] = "max-age=31536000; includeSubDomains"
     return response
+
+
+# 全局限流位于最外层（W7-3）：先于 trace 记录，429 请求也计入 trace 与指标
+app.add_middleware(RateLimitMiddleware)
 
 
 register_errors(app)

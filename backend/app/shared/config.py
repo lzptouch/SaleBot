@@ -180,6 +180,12 @@ class Settings:
     offline_ttl: int = field(default_factory=lambda: _int("OFFLINE_MESSAGE_TTL_SECONDS", 604800))
     scheduler_enabled: bool = field(default_factory=lambda: _bool("SCHEDULER_ENABLED", True))
     scheduler_interval: int = field(default_factory=lambda: _int("SCHEDULER_INTERVAL_SECONDS", 30))
+    # W7-2 优雅停机：停机时等待 in-flight 调度任务与连接清理的宽限秒数
+    shutdown_grace_seconds: int = field(default_factory=lambda: _int("APP_SHUTDOWN_GRACE_SECONDS", 10))
+    # W7-3 全局限流（固定窗口桶，Redis 后端，窗口 60s）：0/负数关闭该规则
+    rate_limit_enabled: bool = field(default_factory=lambda: _bool("RATE_LIMIT_ENABLED", True))
+    rate_limit_per_minute: int = field(default_factory=lambda: _int("RATE_LIMIT_PER_MINUTE", 1200))
+    rate_limit_login_per_minute: int = field(default_factory=lambda: _int("RATE_LIMIT_LOGIN_PER_MINUTE", 20))
     rag_failure_handoff_threshold: int = field(default_factory=lambda: _int("RAG_FAILURE_HANDOFF_THRESHOLD", 2))
     prompt_isolation_enabled: bool = field(default_factory=lambda: _bool("PROMPT_ISOLATION_ENABLED", True))
     injection_tag_enabled: bool = field(default_factory=lambda: _bool("INJECTION_TAG_ENABLED", True))

@@ -56,6 +56,22 @@ async def health():
     return ok({"service": "salebot", "deps": await dependencies()})
 
 
+# Kquery 风格分层探针别名（W7-5）：编排系统与云探针按此约定路由流量
+@router.get("/livez")
+async def livez():
+    return await live()
+
+
+@router.get("/readyz")
+async def readyz():
+    return await ready()
+
+
+@router.get("/healthz")
+async def healthz():
+    return await health()
+
+
 @router.get("/metrics")
 async def metrics():
     stats = manager.stats()

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
 import time
 from typing import Any
 
@@ -12,7 +13,7 @@ from sqlalchemy import select, update
 from app.bootstrap.models import Account, SalesCandidate
 from app.shared.db import SessionLocal
 
-BASE = "http://127.0.0.1:8100"
+BASE = os.getenv("SMOKE_BASE", "http://127.0.0.1:8100")
 RUN_ID = str(int(time.time()))
 
 
@@ -47,13 +48,13 @@ class Runner:
         return client
 
     async def call(self, client: httpx.AsyncClient, method: str, path: str, *, route: str | None = None, body: Any = None, expected: set[int] | None = None, headers: dict[str, str] | None = None, files: dict[str, Any] | None = None, form: dict[str, str] | None = None) -> Any:
-        url = path if path.startswith(("/health", "/internal", "/metrics")) or path == "/" else "/api/v1" + path
+        url = path if path.startswith(("/health", "/livez", "/readyz", "/healthz", "/internal", "/metrics")) or path == "/" else "/api/v1" + path
         request_headers = dict(headers or {})
         if client.cookies.get("salebot_csrf"):
             request_headers["X-CSRF-Token"] = client.cookies["salebot_csrf"]
         response = await client.request(method, url, json=None if files else body, files=files, data=form, headers=request_headers)
         template = route or path
-        if template != "/" and not template.startswith(("/api/v1", "/health", "/internal", "/metrics")):
+        if template != "/" and not template.startswith(("/api/v1", "/health", "/livez", "/readyz", "/healthz", "/internal", "/metrics")):
             template = "/api/v1" + template
         self.covered.add((method, template))
         content_type = response.headers.get("content-type", "")
@@ -98,6 +99,9 @@ class Runner:
         await self.call(public, "GET", "/health/live")
         await self.call(public, "GET", "/health/ready")
         await self.call(public, "GET", "/health")
+        await self.call(public, "GET", "/livez")
+        await self.call(public, "GET", "/readyz")
+        await self.call(public, "GET", "/healthz")
         await self.call(public, "GET", "/metrics")
         await self.call(public, "GET", "/meta")
         await self.call(public, "POST", "/observability/client-errors", body={"app": "smoke", "message": "smoke probe", "stack": "", "url": "/"})

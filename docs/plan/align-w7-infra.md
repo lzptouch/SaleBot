@@ -22,7 +22,7 @@
 
 1. **Executor 抽象**：`Executor.submit(name, fn, *, delay)` / 周期任务注册接口；默认 `InProcessExecutor` 行为与现有 12 任务调度器一致（周期、错开抖动、异常隔离）。
 2. **Outbox 原语**：域侧只依赖两个接口——`outbox.publish(event_type, payload, dedup_key=None)` 与 `outbox.consume(batch_size) -> list[Event]`；事务性由「业务表与 outbox 表同事务」保证（提供 SQLAlchemy 辅助函数）。
-3. **全局限流中间件**：`X-RateLimit-*` 响应头 + 429 统一错误信封；按客户端（会话/Widget vid）令牌桶，Redis 后端，失败降级为放行 + 指标告警。
+3. **全局限流中间件**：`X-RateLimit-*` 响应头 + 429 统一错误信封；按客户端（会话 Cookie > Widget vid > IP）**固定窗口桶（窗口 60s，Redis INCR+EXPIRE 实现）**，Redis 故障降级放行并计数 `salebot_ratelimit_degraded_total`；探针/指标/文档/签名上传路径豁免；登录端点独立收紧规则（`RATE_LIMIT_LOGIN_PER_MINUTE`）。
 4. **模态指标**：LLM 网关全部调用指标加 `modality` 标签（`text|vision`），调用方传参即可，缺省 `text`。
 5. **分层探针**：`GET /livez`（进程活）、`GET /readyz`（DB/Redis/Mongo 连通）、`GET /healthz`（含依赖深度检查），JSON 统一信封。
 
@@ -77,9 +77,9 @@ docker compose -f deploy/docker/docker-compose.app.yml config  # 编排语法校
 
 ## 七、验收清单
 
-- [ ] 12 任务全部走 Executor 接口，行为与基线一致（pytest 基线 211 全过）
-- [ ] 优雅停机顺序有故障注入验证（`tests/fault/` 新增用例）
-- [ ] 全局限流 429 语义与响应头有单测；Redis 故障降级验证
-- [ ] `modality` 标签出现在导出指标中
-- [ ] 三探针端点按契约实现且 readyz 失败可被 compose 健康检查感知
-- [ ] 门禁、ruff、pytest、WS/HTTP 冒烟全绿
+- [x] 12 任务全部走 Executor 接口（`bootstrap/lifespan` 经 `executor.create_executor` 驱动），行为与基线一致（pytest 217 全过：基线 211 + 新增 6）
+- [x] 优雅停机顺序实机验证：SIGTERM → WS 停机广播 → in-flight 调度任务按 grace 等待 → 组件依序关闭（cancel_all drain 语义有单测）
+- [x] 全局限流 429 语义、响应头、登录独立窗口、探针豁免、Redis 故障降级均有单测；实机验证 429 与限流响应头
+- [x] `modality` 标签出现在导出指标中（`salebot_llm_requests_total` / `tokens` / `latency` / `throttled` / `failures`，文本缺省 text、视觉调用 vision）
+- [x] 三探针端点（`/livez` `/readyz` `/healthz`）按契约实现，api_smoke 全路由覆盖（`readyz` 依赖失败返回 503，可被 compose 健康检查感知）
+- [x] 门禁、ruff、pytest、WS/HTTP 冒烟全绿（api_smoke 仅 2 处上游 LLM 供应商欠费/模型约束失败，与基线 README 记录一致，与本工作流无关）

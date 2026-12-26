@@ -478,6 +478,7 @@ class LLMGateway:
         preferred_provider: str = "",
         model: str = "",
         timeout: float = 0.0,
+        modality: str = "text",
     ) -> LLMResult:
         candidates = self._ordered(scene, preferred_provider)
         if not candidates:
@@ -494,25 +495,25 @@ class LLMGateway:
                     try:
                         result = await self._call(spec, messages, temperature=temperature, max_tokens=max_tokens, json_mode=json_mode, model=effective_model, timeout=effective_timeout)
                         self._mark_success(spec, result.latency_ms)
-                        await self._record(spec, scene, result, True)
+                        await self._record(spec, scene, result, True, modality=modality)
                         return result
                     except Exception as exc:  # noqa: BLE001 - 统一由重试/熔断判定
                         if retry >= settings.llm_retries or not getattr(exc, "retryable", False):
                             raise
                         await asyncio.sleep(min(0.5 * (2**retry), 2.0))
             except LLMRateLimited as exc:
-                inc("salebot_llm_throttled_total", {"provider": spec.name, "reason": exc.reason})
+                inc("salebot_llm_throttled_total", {"provider": spec.name, "reason": exc.reason, "modality": modality})
                 attempts.append(str(exc))
                 continue
             except Exception as exc:  # noqa: BLE001 - 切换下一个 provider
                 self._mark_failure(spec, exc)
-                inc("salebot_llm_failures_total", {"provider": spec.name, "scene": scene})
+                inc("salebot_llm_failures_total", {"provider": spec.name, "scene": scene, "modality": modality})
                 attempts.append(f"{spec.name}: {exc}")
                 continue
             finally:
                 if acquired:
                     await self._release(spec)
-        inc("salebot_llm_unavailable_total", {"scene": scene}, help_text="All LLM providers unavailable")
+        inc("salebot_llm_unavailable_total", {"scene": scene, "modality": modality}, help_text="All LLM providers unavailable")
         raise LLMUnavailable("; ".join(attempts) or f"scene {scene} 无可用 provider")
 
     async def stream_chat(
@@ -526,6 +527,7 @@ class LLMGateway:
         preferred_provider: str = "",
         model: str = "",
         timeout: float = 0.0,
+        modality: str = "text",
     ) -> LLMResult:
         candidates = self._ordered(scene, preferred_provider)
         if not candidates:
@@ -543,17 +545,17 @@ class LLMGateway:
                     await on_delta(delta)
                 result = await self._stream_one(spec, messages, temperature=temperature, max_tokens=max_tokens, model=model or spec.model, timeout=timeout or spec.timeout, on_delta=_wrapped)
                 self._mark_success(spec, result.latency_ms)
-                await self._record(spec, scene, result, True)
+                await self._record(spec, scene, result, True, modality=modality)
                 return result
             except LLMRateLimited as exc:
-                inc("salebot_llm_throttled_total", {"provider": spec.name, "reason": exc.reason})
+                inc("salebot_llm_throttled_total", {"provider": spec.name, "reason": exc.reason, "modality": modality})
                 attempts.append(str(exc))
                 continue
             except Exception as exc:  # noqa: BLE001 - 未产出 token 才可切换 provider
                 self._mark_failure(spec, exc)
                 attempts.append(f"{spec.name}: {exc}")
                 if produced:
-                    inc("salebot_llm_stream_partial_failures_total", {"provider": spec.name})
+                    inc("salebot_llm_stream_partial_failures_total", {"provider": spec.name, "modality": modality})
                     raise LLMError(f"流式中断（已输出部分文本）: {exc}", retryable=False, provider=spec.name) from exc
                 continue
             finally:
@@ -615,25 +617,25 @@ class LLMGateway:
                     try:
                         result = await self._call(spec, messages, temperature=temperature, max_tokens=max_tokens, json_mode=json_mode, model=effective_model, timeout=effective_timeout)
                         self._mark_success(spec, result.latency_ms)
-                        await self._record(spec, scene, result, True)
+                        await self._record(spec, scene, result, True, modality="vision")
                         return result
                     except Exception as exc:  # noqa: BLE001
                         if retry >= settings.llm_retries or not getattr(exc, "retryable", False):
                             raise
                         await asyncio.sleep(min(0.5 * (2**retry), 2.0))
             except LLMRateLimited as exc:
-                inc("salebot_llm_throttled_total", {"provider": spec.name, "reason": exc.reason})
+                inc("salebot_llm_throttled_total", {"provider": spec.name, "reason": exc.reason, "modality": "vision"})
                 attempts.append(str(exc))
                 continue
             except Exception as exc:  # noqa: BLE001
                 self._mark_failure(spec, exc)
-                inc("salebot_llm_failures_total", {"provider": spec.name, "scene": scene})
+                inc("salebot_llm_failures_total", {"provider": spec.name, "scene": scene, "modality": "vision"})
                 attempts.append(f"{spec.name}: {exc}")
                 continue
             finally:
                 if acquired:
                     await self._release(spec)
-        inc("salebot_llm_unavailable_total", {"scene": scene}, help_text="All LLM providers unavailable")
+        inc("salebot_llm_unavailable_total", {"scene": scene, "modality": "vision"}, help_text="All LLM providers unavailable")
         raise LLMUnavailable("; ".join(attempts) or f"scene {scene} 无可用视觉 provider")
 
     async def chat_json(self, *, scene: str, messages: list[dict[str, str]], temperature: float = 0.1, max_tokens: int = 1024, preferred_provider: str = "", model: str = "") -> tuple[dict[str, Any], LLMResult]:
@@ -677,13 +679,13 @@ class LLMGateway:
                 attempts.append(f"{spec.name}: {exc}")
         raise LLMUnavailable("; ".join(attempts))
 
-    async def _record(self, spec: ProviderSpec, scene: str, result: LLMResult, ok: bool) -> None:
-        inc("salebot_llm_requests_total", {"provider": spec.name, "scene": scene, "status": "ok" if ok else "error"})
-        observe("salebot_llm_latency_seconds", result.latency_ms / 1000, {"provider": spec.name, "scene": scene})
+    async def _record(self, spec: ProviderSpec, scene: str, result: LLMResult, ok: bool, modality: str = "text") -> None:
+        inc("salebot_llm_requests_total", {"provider": spec.name, "scene": scene, "status": "ok" if ok else "error", "modality": modality})
+        observe("salebot_llm_latency_seconds", result.latency_ms / 1000, {"provider": spec.name, "scene": scene, "modality": modality})
         if result.input_tokens:
-            inc("salebot_llm_tokens_total", {"provider": spec.name, "direction": "input"}, result.input_tokens)
+            inc("salebot_llm_tokens_total", {"provider": spec.name, "direction": "input", "modality": modality}, result.input_tokens)
         if result.output_tokens:
-            inc("salebot_llm_tokens_total", {"provider": spec.name, "direction": "output"}, result.output_tokens)
+            inc("salebot_llm_tokens_total", {"provider": spec.name, "direction": "output", "modality": modality}, result.output_tokens)
         doc = {
             "trace_id": trace_id_var.get(""),
             "account_id": account_id_var.get(""),
@@ -691,6 +693,7 @@ class LLMGateway:
             "kind": spec.kind.value,
             "model": result.model,
             "scene": scene,
+            "modality": modality,
             "input_tokens": result.input_tokens,
             "output_tokens": result.output_tokens,
             "cost_per_1k_input": spec.cost_per_1k_input,

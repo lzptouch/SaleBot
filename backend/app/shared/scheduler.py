@@ -29,30 +29,27 @@ def registered_jobs() -> list[str]:
     return [name for name, _ in _JOBS]
 
 
+def snapshot_jobs() -> list[tuple[str, JobFunc]]:
+    """返回当前注册表的不可变快照，供执行器（shared.executor）驱动。"""
+    return list(_JOBS)
+
+
 def clear_jobs() -> None:
     _JOBS.clear()
 
 
 async def run_once() -> dict[str, Any]:
-    result: dict[str, Any] = {}
-    for name, func in list(_JOBS):
-        try:
-            result[name] = await func()
-        except Exception as exc:  # noqa: BLE001 - 定时任务不能因单步失败退出
-            logger.warning("scheduler step %s failed: %s", name, exc)
-            result[name] = {"error": str(exc)}
-    return result
+    """手动执行一轮全部任务（测试与内部触发用）；生产循环走 executor.InProcessExecutor。"""
+    from app.shared import executor
+
+    exec_impl = executor.InProcessExecutor(snapshot_jobs, settings.scheduler_interval)
+    return await exec_impl.run_once()
 
 
 async def loop(stop: asyncio.Event) -> None:
-    logger.info("scheduler started interval=%ss", settings.scheduler_interval)
-    while not stop.is_set():
-        await run_once()
-        try:
-            await asyncio.wait_for(stop.wait(), timeout=max(5, settings.scheduler_interval))
-        except TimeoutError:
-            continue
-    logger.info("scheduler stopped")
+    from app.shared import executor
+
+    await executor.InProcessExecutor(snapshot_jobs, settings.scheduler_interval).run_forever(stop)
 
 
 def start(stop: asyncio.Event) -> asyncio.Task:
