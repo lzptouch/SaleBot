@@ -1,0 +1,72 @@
+# 对齐工作流 W6：前端
+
+> 版本：**2026-12-26** ｜ 分支：`align/w6-frontend` ｜ 编排规则见 [alignment-overview](alignment-overview.md)
+> 差距依据：[comparison-analysis §3.6 / §4.6](comparison-analysis.md)
+
+## 一、目标
+
+前端分两批推进：第 1 批与后端并行做「共享包契约测试 + 消息富呈现」；第 2 批在 W1/W2/W4 契约定稿后实现「效率指标卡、管道看板、Copilot 交互、置信度展示」。一律**桩数据先行**，不阻塞后端工作流。
+
+## 二、拥有边界
+
+| 拥有（可任意修改） |
+| --- |
+| `frontend/` 全部（apps、packages、tests、scripts、根配置文件） |
+
+共享规则：不改后端契约，只消费；发现契约有歧义时在工作流文档评论区记录并通知对应工作流定稿。
+
+## 三、对外契约（消费清单）
+
+| 消费来源 | 契约 | 前端落点 |
+| --- | --- | --- |
+| W2 | `GET /admin/service/efficiency`（见 [align-w2-service](align-w2-service.md) §三） | admin-web 监控页「效率」卡片区 |
+| W1 | `GET /admin/sales/pipeline` + `/funnel` | admin-web 新「管道看板」页 |
+| W4 | 消息附件 `confidence` / `low_confidence_fields` | user-web 会话图片卡「待确认」标记 |
+| W2(P1) | Copilot `service.suggestion` 事件与查询端点 | agent-web 会话内建议条 |
+| W4(P1) | 标注回流管理（复用既有图像记录页） | admin-web 图像记录页扩展 |
+
+## 四、任务拆解
+
+### 第 1 批（与后端并行，P0）
+
+| # | 任务 | 说明 |
+| --- | --- | --- |
+| W6-1 | 共享包契约测试 | `packages/ws-client`（重连退避、信封编解码、事件去重）、`packages/api-client`（错误信封归一化）、`packages/ui`（AppShell 导航契约）补齐 vitest；目标：共享包行覆盖关键路径 |
+| W6-2 | 富文本消息渲染 | 消息体支持 Markdown 子集（列表/加粗/代码/链接），链接外链新窗口 + `rel="noopener"`；XSS 用白名单 sanitize，不直接 `dangerouslySetInnerHTML` 裸渲染 |
+| W6-3 | e2e 桩先行 | 为 §三全部契约写 MSW/Playwright 桩，契约定稿后只需换真实 baseURL |
+
+### 第 2 批（契约定稿后，P1）
+
+| # | 任务 | 说明 |
+| --- | --- | --- |
+| W6-4 | 效率指标卡 | admin-web 监控页接入 `/admin/service/efficiency`：FCR、首次响应、解决时长、CSAT 四卡 + 按坐席表 |
+| W6-5 | 管道看板页 | admin-web 新页：六阶段列卡片（计数 + 平均停留），漏斗切片选择器（prompt 版本） |
+| W6-6 | Copilot 建议条 | agent-web 会话：建议以可插入输入框的浮条展示，引用来源可展开 |
+| W6-7 | 置信度展示 | user-web / agent-web 图片解析卡：低置信字段「待确认」角标 |
+| W6-8 | 四端回归 | Playwright 四端套件全绿；新增页面补 spec |
+
+### P2（明确不做）
+
+移动端 H5/PWA、i18n、拖拽自定义仪表盘——演示形态已知边界（见 [comparison-analysis §3.6](comparison-analysis.md)）。
+
+## 五、契约变更声明
+
+无后端契约变更；如发现消费契约不可实现，回报对应工作流修订，前端不私自 mock 后端行为上线。
+
+## 六、验收命令
+
+```bash
+cd frontend
+npm run typecheck          # 含 check_boundaries 架构门禁
+npm test                   # vitest
+npm run build              # 四端生产构建
+npm run test:e2e           # Playwright 四端（需后端与依赖库在线）
+```
+
+## 七、验收清单
+
+- [ ] 共享包三个包契约级测试落地
+- [ ] Markdown 渲染含 sanitize 单测（XSS 用例）
+- [ ] 四个契约消费页全部接真实 API（桩仅留在测试）
+- [ ] Playwright 新增页 spec 通过，四端套件全绿
+- [ ] typecheck / build / boundaries 门禁全过

@@ -109,6 +109,15 @@
 
 | 档案 | 内容 |
 |---|---|
+| [对标分析与差距总览](./plan/comparison-analysis.md) | 七域能力全景；与 Dify / Coze / Chatwoot / Intercom Fin / Zendesk / Gong / Agentforce / Kquery 的功能差距矩阵与实现方法差距；P0/P1/P2 收敛策略 |
+| [对齐计划总览](./plan/alignment-overview.md) | 7 条可并行工作流的分工矩阵、契约冻结区、迁移接线规则、集成顺序与完成定义 |
+| [W1 销售域](./plan/align-w1-sales.md) | prompt 版本化、阶段机外置配置、管道看板数据出口 |
+| [W2 客服域](./plan/align-w2-service.md) | 质检评分卡、渠道适配器、坐席 Copilot、效率指标 |
+| [W3 商城域](./plan/align-w3-mall.md) | 营销事件 outbox 化、检索两阶段接口、对账增强 |
+| [W4 图像识别域](./plan/align-w4-vision.md) | 解析置信度透传、标注回流、多文件批次 |
+| [W5 平台支撑域](./plan/align-w5-platform.md) | Prompt 版本契约、评测线上采样、审计推送、记忆冲突策略 |
+| [W6 前端](./plan/align-w6-frontend.md) | 共享包契约测试、富文本消息、效率指标卡、管道看板、Copilot 交互 |
+| [W7 基础设施](./plan/align-w7-infra.md) | 任务执行器抽象、优雅停机、全局限流、outbox 原语、模态指标、分层探针（兼集成负责人） |
 | [商城丰富化与三类消息中心：现状分析与实施计划](./plan/mall-enrichment-and-message-centers.md) | 参考开源商城的首页/营销/详情/结算丰富化方案，以及「系统消息 / 优惠大促与销售 / 售后客服」三类会话消息中心设计与分阶段代码修改清单 |
 | （已归档移除）项目结构重组与四域模块化改造计划 | 同类开源对标、客服/销售/图像/商城四域后端分层、前端四端 features 归档、管理端分组侧栏、阶段 0～5 实施清单与完成记录 |
 | [legacy-image 截图](./screenshots/legacy-image/) | 迁移前独立图像控制台 6 张历史界面截图（现行用户端直接在销售/客服会话上传图片，管理端保留 `/image-*` 治理页） |
