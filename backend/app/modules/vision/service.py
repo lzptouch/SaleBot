@@ -421,6 +421,14 @@ def respond_for_analysis(
         "modelName": out.get("modelName"),
         "extraction": out.get("extraction") or {},
     }
+    # W4-1/W4-2 结果级置信度：最低分图代表整次结果；低于阈值打「待确认」标记
+    confidences = [r.confidence for r in results if r.confidence is not None]
+    low_fields = sorted({field for r in results for field in r.low_confidence_fields})
+    payload["confidence"] = min(confidences) if confidences else None
+    payload["lowConfidenceFields"] = low_fields
+    payload["needsReview"] = bool(
+        payload["confidence"] is not None and payload["confidence"] < settings.image.confidence_threshold
+    ) or bool(low_fields)
     metrics.inc(monitor.REQUESTS_TOTAL, {"result": "truncated" if payload["truncated"] else "ok"})
     if payload["truncated"]:
         metrics.inc(monitor.TRUNCATED_TOTAL)

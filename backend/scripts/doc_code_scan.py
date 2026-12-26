@@ -33,9 +33,8 @@ PLANNED_PATHS: set[str] = set()
 def main() -> int:
     docs_dir = ROOT / "docs"
     valid_image_keys = known_image_keys()
-    # 对齐计划中声明、尚未落地的配置键（见 docs/plan/align-w4-vision.md）。
-    # 配置键真正加入 shared/config.py 后从本清单移除。
-    legacy_ok: set[str] = {"IMAGE_CONFIDENCE_THRESHOLD"}
+    # 对齐计划中声明、尚未落地的配置键；配置键真正加入 shared/config.py 后从本清单移除。
+    legacy_ok: set[str] = set()
     bad_paths: list[str] = []
     bad_keys: list[str] = []
     for md in docs_dir.rglob("*.md"):

@@ -36,6 +36,9 @@ _EXEMPT_PREFIXES = (
     "/uploads/",
 )
 
+# 登录等预认证端点恒按 IP 计数：登录会轮换会话 Cookie，按 sid 计数会被绕过（W4 修复）
+_IP_ONLY_PREFIXES = ("/api/v1/auth/login",)
+
 _RULES: list[tuple[str, int]] = [
     ("/api/v1/auth/login", settings.rate_limit_login_per_minute),
 ]
@@ -44,12 +47,14 @@ DEFAULT_LIMIT = settings.rate_limit_per_minute
 
 
 def _client_key(request: Request) -> str:
-    sid = request.cookies.get(settings.cookie_name)
-    if sid:
-        return f"sid:{sid}"
-    vid = request.cookies.get("salebot_widget_vid") or request.query_params.get("vid")
-    if vid:
-        return f"vid:{vid}"
+    path = request.url.path
+    if not path.startswith(_IP_ONLY_PREFIXES):
+        sid = request.cookies.get(settings.cookie_name)
+        if sid:
+            return f"sid:{sid}"
+        vid = request.cookies.get("salebot_widget_vid") or request.query_params.get("vid")
+        if vid:
+            return f"vid:{vid}"
     return f"ip:{request.client.host if request.client else 'unknown'}"
 
 
