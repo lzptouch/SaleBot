@@ -252,3 +252,51 @@ async def update_sla_policy(payload: dict[str, Any], account: Account = Depends(
 @router.post("/sla/scan")
 async def run_sla_scan(account: Account = Depends(require_permission("monitor:read"))):
     return ok(await help_center.scan_sla())
+
+
+@router.get("/service/quality-board")
+async def sessions_quality_sorted(
+    min_score: int = 0,
+    limit: int = 50,
+    account: Account = Depends(require_permission("monitor:read")),
+):
+    """已评分会话按质检分升序（差者优先）；支持最低分过滤（W2-1）。"""
+    from app.bootstrap.models import ServiceSession
+
+    limit = max(1, min(200, limit))
+    async with SessionLocal() as db:
+        rows = (
+            await db.execute(
+                select(ServiceSession)
+                .where(ServiceSession.quality.is_not(None))
+                .order_by(ServiceSession.created_at.desc())
+                .limit(500)
+            )
+        ).scalars().all()
+    scored = [
+        {"session_id": s.id, "account_id": s.account_id, "assignee_id": s.assignee_id, "quality": s.quality}
+        for s in rows
+        if isinstance(s.quality, dict) and int(s.quality.get("score", 0)) >= min_score
+    ]
+    scored.sort(key=lambda item: (item["quality"].get("score", 0), item["session_id"]))
+    return ok({"items": scored[:limit], "total": len(scored)})
+
+
+@router.get("/service/quality/{session_id}")
+async def session_quality(session_id: str, account: Account = Depends(require_permission("monitor:read"))):
+    """单会话质检评分（W2-1）；未评分返回 null。"""
+    from app.bootstrap.models import ServiceSession
+
+    async with SessionLocal() as db:
+        session = await db.get(ServiceSession, session_id)
+        if not session:
+            raise DomainError("NOT_FOUND", "会话不存在", 404)
+        return ok({"session_id": session_id, "quality": session.quality})
+
+
+@router.get("/service/efficiency")
+async def service_efficiency(days: int = 7, account: Account = Depends(require_permission("monitor:read"))):
+    """客服效率指标（W2-3）：FCR/首响/解决时长/CSAT + 按坐席切片。"""
+    from app.modules.service.efficiency import compute_efficiency
+
+    return ok(await compute_efficiency(days))
