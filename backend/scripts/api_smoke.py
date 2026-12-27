@@ -428,6 +428,7 @@ class Runner:
         await self.call(admin, "GET", "/admin/compliance/stats")
         await self.call(admin, "GET", "/admin/service/quality/{session_id}", route="/admin/service/quality/{session_id}", expected={200, 404})
         await self.call(admin, "GET", "/admin/service/quality-board")
+        await self.call(admin, "GET", "/admin/service/problem-clusters?days=7", route="/admin/service/problem-clusters")
         await self.call(admin, "GET", "/admin/service/efficiency?days=7", route="/admin/service/efficiency")
         phase_graph_state = await self.call(admin, "GET", "/admin/sales/phase-graph")
         await self.call(admin, "PUT", "/admin/sales/phase-graph", body={"graph": phase_graph_state["builtin"]})
