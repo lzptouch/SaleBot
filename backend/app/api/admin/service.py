@@ -300,3 +300,11 @@ async def service_efficiency(days: int = 7, account: Account = Depends(require_p
     from app.modules.service.efficiency import compute_efficiency
 
     return ok(await compute_efficiency(days))
+
+
+@router.get("/service/problem-clusters")
+async def service_problem_clusters(days: int = 7, top_n: int = 10, account: Account = Depends(require_permission("monitor:read"))):
+    """问题聚类 Top-N（W2-8）：意图优先 + 关键词规则兜底，含占比/解决时长/CSAT。"""
+    from app.modules.service.clusters import build_clusters
+
+    return ok(await build_clusters(days, top_n))

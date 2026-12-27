@@ -1445,3 +1445,35 @@ async def test_eval_paired_regression_uses_latest_run_per_case():
             await paired_regression("sales/actor@v1", "sales/actor@v1")
     finally:
         await collection("eval_runs").delete_many({"run_id": {"$regex": f"run_reg_{uid}"}})
+
+
+# ---------- W2-8 问题聚类 Top-N ----------
+
+
+def test_cluster_content_rule_fallback():
+    from app.modules.service.clusters import classify_content
+
+    assert classify_content("我要申请退款") == "退款退货"
+    assert classify_content("快递到哪了，单号查不到") == "发货物流"
+    assert classify_content("这个套餐多少钱") == "商品咨询"
+    assert classify_content("密码登录不了") == "账号问题"
+    assert classify_content("今天天气怎么样") == "其他"
+    # 规则顺序：命中先出现的桶
+    assert classify_content("退款不到账如何投诉") == "退款退货"
+
+
+@pytest.mark.asyncio
+async def test_problem_clusters_aggregation(closed_session_with_messages):
+    from app.modules.service.clusters import build_clusters
+
+    data = await build_clusters(days=7, top_n=10)
+    assert data["total_closed"] >= 1
+    item_map = {item["cluster"]: item for item in data["items"]}
+    # fixture 会话首条用户消息「我要退款」→ 规则分桶「退款退货」
+    assert "退款退货" in item_map
+    assert item_map["退款退货"]["count"] >= 1
+    assert item_map["退款退货"]["csat_avg"] == 5.0
+    assert data["classified_by_rule"] >= 1  # 意图为空走规则兜底
+    assert sum(1 for item in data["items"] if item["cluster"] == "退款退货") == 1
+    for item in data["items"]:
+        assert 0 < item["share"] <= 1

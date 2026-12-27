@@ -40,6 +40,35 @@ function EfficiencyCards({ data }: { data: Data | null }) {
 }
 
 
+function ProblemClustersCard() {
+  const clusters = useResource<Data>("/admin/service/problem-clusters?days=7&top_n=10");
+  const items = (clusters.data?.items ?? []) as Data[];
+  const maxCount = Math.max(1, ...items.map((item) => Number(item.count) || 0));
+  return (
+    <Card title="问题聚类 Top-N（近 7 天）" actions={<Button variant="secondary" onClick={() => void clusters.reload()}>刷新</Button>}>
+      <LoadingError loading={clusters.loading} error={clusters.error} />
+      {!clusters.loading && !clusters.error && <>
+        <div className="app-small app-muted" style={{ marginBottom: 8 }}>
+          已关闭会话 {clusters.data?.total_closed ?? 0} 条 · 意图识别 {clusters.data?.classified_by_intent ?? 0} / 规则兜底 {clusters.data?.classified_by_rule ?? 0}
+        </div>
+        {!items.length && <p className="app-small app-muted">窗口内暂无已关闭会话。</p>}
+        <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+          {items.map((item) => (
+            <div key={String(item.cluster)} style={{ display: "flex", alignItems: "center", gap: 10 }}>
+              <div style={{ width: 90 }} className="app-small">{String(item.cluster)}</div>
+              <div style={{ flex: 1, background: "#f1f5f9", borderRadius: 6, height: 18, overflow: "hidden" }}>
+                <div style={{ width: `${Math.max(2, ((Number(item.count) || 0) / maxCount) * 100)}%`, background: "#0ea5e9", height: "100%", borderRadius: 6 }} />
+              </div>
+              <div style={{ width: 170 }} className="app-small app-muted">
+                {item.count} 条 · {((Number(item.share) || 0) * 100).toFixed(1)}%{item.csat_avg !== null && item.csat_avg !== undefined ? ` · CSAT ${item.csat_avg}` : ""}
+              </div>
+            </div>
+          ))}
+        </div>
+      </>}
+    </Card>
+  );
+}
 export function MonitorPage() {
   const dashboard = useResource<Data>("/admin/monitor/dashboard");
   const agents = useResource<Data[]>("/admin/monitor/online-agents");
@@ -56,6 +85,7 @@ export function MonitorPage() {
         { key: "csat_avg", label: "CSAT 均值", render: (row) => (row.csat_avg === null || row.csat_avg === undefined ? "—" : `${row.csat_avg}`) },
       ]} />}
     </>}</Card>
+    <ProblemClustersCard />
     <Card title="监控指标"><LoadingError loading={dashboard.loading} error={dashboard.error} />{!dashboard.loading && !dashboard.error && <Json value={dashboard.data} />}</Card>
     <Card title="在线客服"><LoadingError loading={agents.loading} error={agents.error} />{!agents.loading && !agents.error && <RecordTable items={asItems(agents.data)} columns={[{ key: "id", label: "账号 ID", render: (row) => row.id || row.account_id }, { key: "display_name", label: "客服" }, { key: "active_sessions", label: "活跃会话", render: (row) => row.active_sessions ?? row.current_load }, { key: "status", label: "状态", render: (row) => <Status value={row.status || "online"} /> }]} />}</Card>
     <Card title="客服会话"><LoadingError loading={sessions.loading} error={sessions.error} />{!sessions.loading && !sessions.error && <RecordTable items={asItems(sessions.data)} columns={[{ key: "id", label: "会话 ID" }, { key: "account_id", label: "客户" }, { key: "assignee_id", label: "客服" }, { key: "stage", label: "阶段" }, { key: "status", label: "状态", render: (row) => <Status value={row.status} /> }, { key: "last_active", label: "最近活跃", render: (row) => time(row.last_active) }]} onOpen={(row) => setSelected(row.id)} openLabel="查看消息" />}</Card>
