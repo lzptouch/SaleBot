@@ -41,7 +41,7 @@
 
 | # | 任务 | 说明 |
 | --- | --- | --- |
-| W4-5 | 解析质量看板 | 按批次统计低置信率、字段缺失率（复用 `pipeline.monitor` 数据） |
+| W4-5 | ~~解析质量看板~~ ✅ | 已实施：`modules/vision/quality.py::build_quality`——低置信率（旧无置信度数据单列 coverage 不稀释分母）、平均置信度、关键字段缺失率（scene_type/product_name/order_no/amount/tracking_no）、按场景低置信切片；端点 GET /admin/images/quality；监控页「解析质量」卡片（四指标 + 两张表）；浏览器 e2e（20-vision-quality.spec）通过 |
 | W4-6 | 标注样本进评测 | 与 W5 对齐：标注导出 → 脱敏 → eval case（带 prompt 版本绑定，见 W1-1） |
 
 ### P2（明确不做）

@@ -1317,3 +1317,52 @@ async def test_eval_sample_online_import_and_review():
             await db.execute(sql_delete(ServiceMessage).where(ServiceMessage.session_id == session_id))
             await db.commit()
         await collection("eval_cases").delete_many({"source": "online_sample", "input": anonymize_text("我的电话是 13912345678，请回电")})
+
+
+# ---------- W4-5 解析质量看板 ----------
+
+
+@pytest.fixture
+async def quality_records():
+
+    from app.modules.vision.models import ImageAnalysis
+    from app.shared.db import SessionLocal
+
+    uid = time.time_ns()
+    rows = [
+        ImageAnalysis(image_id=f"q_{uid}_1", account_id="acc_q", source="user", trade_result={"scene_type": "order", "order_no": "A1", "confidence": 0.95}, matched=False),
+        ImageAnalysis(image_id=f"q_{uid}_2", account_id="acc_q", source="user", trade_result={"scene_type": "order", "order_no": None, "confidence": 0.4, "low_confidence_fields": ["order_no"]}, matched=False),
+        ImageAnalysis(image_id=f"q_{uid}_3", account_id="acc_q", source="user", trade_result={"scene_type": "logistics", "tracking_no": "", "confidence": 0.8}, matched=False),
+        ImageAnalysis(image_id=f"q_{uid}_4", account_id="acc_q", source="user", trade_result={"scene_type": "order", "product_name": "键盘"}, matched=False),  # 历史无置信度
+        ImageAnalysis(image_id=f"q_{uid}_5", account_id="acc_q", source="user", trade_result=None, error="boom", matched=False),  # 错误记录不计入
+    ]
+    async with SessionLocal() as db:
+        db.add_all(rows)
+        await db.commit()
+    return uid
+
+
+@pytest.mark.asyncio
+async def test_vision_quality_dashboard_metrics(quality_records):
+    from sqlalchemy import delete as sql_delete
+
+    from app.modules.vision.models import ImageAnalysis
+    from app.modules.vision.quality import build_quality
+    from app.shared.db import SessionLocal
+
+    data = await build_quality(days=7)
+    # 结构断言（开发库含真实数据，断言下限与口径）：错误记录排除、4 条 fixture 全入统计
+    assert data["total"] >= 4
+    assert data["with_confidence"] >= 3
+    assert data["without_confidence"] >= 1  # 旧数据单列，不进低置信分母
+    assert data["coverage"] is not None and 0 < data["coverage"] <= 1
+    assert data["low_confidence"] >= 1
+    assert data["low_confidence_rate"] is not None and 0 < data["low_confidence_rate"] <= 1
+    assert data["missing_fields"]["order_no"]["missing"] >= 1
+    assert data["missing_fields"]["tracking_no"]["rate"] is not None
+    scene_map = {row["scene_type"]: row for row in data["by_scene"]}
+    assert scene_map["order"]["low_confidence"] >= 1
+    assert data["avg_confidence"] is not None and 0.0 <= data["avg_confidence"] <= 1.0
+    async with SessionLocal() as db:
+        await db.execute(sql_delete(ImageAnalysis).where(ImageAnalysis.image_id.like(f"q_{quality_records}_%")))
+        await db.commit()
