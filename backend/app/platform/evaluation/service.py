@@ -325,7 +325,8 @@ async def start_batch_run(case_ids: list[str], actor_id: str) -> dict[str, Any]:
                 )
                 answer = case.get("reference_answer") or answer_doc["generated_answer"]
                 judged = await judge.judge({"case_id": cid, "user_message": case["input"], "ai_response": answer})
-                results.append({**judged.to_dict(), "answer": answer})
+                # W5-5：绑定生成时的 prompt 版本，供回归切片按版本对比
+                results.append({**judged.to_dict(), "answer": answer, "prompt_ref": answer_doc.get("prompt_ref", "")})
             except Exception as exc:
                 results.append({"case_id": cid, "invalid": True, "invalid_reason": str(exc)[:200]})
             await collection("eval_runs").update_one(

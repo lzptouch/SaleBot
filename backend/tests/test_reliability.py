@@ -1366,3 +1366,82 @@ async def test_vision_quality_dashboard_metrics(quality_records):
     async with SessionLocal() as db:
         await db.execute(sql_delete(ImageAnalysis).where(ImageAnalysis.image_id.like(f"q_{quality_records}_%")))
         await db.commit()
+
+
+# ---------- W5-5 评测回归切片（配对 t 检验） ----------
+
+
+def test_paired_t_test_math():
+    from app.platform.evaluation.regression import paired_t_test, t_cdf
+
+    # 标准正态近似校验：df 很大时 t_cdf(1.96) ≈ 0.975
+    assert abs(t_cdf(1.96, 200) - 0.975) < 0.002
+    assert t_cdf(0.0, 10) == 0.5
+    # 样本不足
+    assert paired_t_test([1.0, 2.0])["insufficient"] is True
+    # 差值恒定非零 → 显著（sd=0, t=inf）
+    constant = paired_t_test([2.0, 2.0, 2.0, 2.0])
+    assert constant["significant"] is True and constant["mean_diff"] == 2.0
+    # 零差序列 → 不显著 p=1
+    zero = paired_t_test([0.0, 0.0, 0.0, 0.0])
+    assert zero["significant"] is False and zero["p_value"] == 1.0
+    # 有噪声但方向一致且幅度远大于噪声 → 显著
+    noisy = paired_t_test([1.0, 1.2, 0.8, 1.1, 0.9, 1.05, 0.95, 1.0])
+    assert noisy["significant"] is True and noisy["mean_diff"] > 0
+
+
+@pytest.mark.asyncio
+async def test_eval_paired_regression_uses_latest_run_per_case():
+    from app.platform.evaluation.regression import paired_regression
+    from app.shared.mongo import collection
+
+    uid = time.time_ns()
+    run_old = {
+        "run_id": f"run_reg_{uid}_old",
+        "status": "succeeded",
+        "finished_at": "2026-12-26T00:00:00+00:00",
+        "results": [
+            {"case_id": "c1", "overall": 3.0, "prompt_ref": "sales/actor@v1"},
+            {"case_id": "c2", "overall": 2.0, "prompt_ref": "sales/actor@v1"},
+        ],
+    }
+    run_new = {
+        "run_id": f"run_reg_{uid}_new",
+        "status": "succeeded",
+        "finished_at": "2026-12-27T00:00:00+00:00",
+        "results": [
+            {"case_id": "c1", "overall": 4.0, "prompt_ref": "sales/actor@v1"},  # 同版本同用例取最新
+            {"case_id": "c1", "overall": 2.0, "prompt_ref": "sales/actor@v2"},
+            {"case_id": "c2", "overall": 2.0, "prompt_ref": "sales/actor@v2"},
+            {"case_id": "c2", "overall": 5.0, "prompt_ref": "sales/actor@v2", "invalid": True},  # 无效不参与
+        ],
+    }
+    await collection("eval_runs").insert_many([dict(run_old), dict(run_new)])
+    try:
+        result = await paired_regression("sales/actor@v1", "sales/actor@v2")
+        # c1: 4-2=+2, c2: 2-2=0 → 差值恒定部分…n=2 < 3 不足
+        assert result["cases_a"] == 2 and result["cases_b"] == 2
+        assert result["stats"]["insufficient"] is True  # n=2
+
+        # 补第三条配对 → n=3 差值 [2,0,2] 恒定方向? sd>0 检验路径
+        run_third = {
+            "run_id": f"run_reg_{uid}_third",
+            "status": "succeeded",
+            "finished_at": "2026-12-27T01:00:00+00:00",
+            "results": [
+                {"case_id": "c3", "overall": 5.0, "prompt_ref": "sales/actor@v1"},
+                {"case_id": "c3", "overall": 2.0, "prompt_ref": "sales/actor@v2"},
+            ],
+        }
+        await collection("eval_runs").insert_one(dict(run_third))
+        result2 = await paired_regression("sales/actor@v1", "sales/actor@v2")
+        stats = result2["stats"]
+        assert stats["insufficient"] is False
+        assert stats["n"] == 3 and stats["mean_diff"] > 0
+        # 相同版本对比被拒
+        from app.shared.errors import DomainError
+
+        with pytest.raises(DomainError):
+            await paired_regression("sales/actor@v1", "sales/actor@v1")
+    finally:
+        await collection("eval_runs").delete_many({"run_id": {"$regex": f"run_reg_{uid}"}})
