@@ -44,7 +44,7 @@
 | --- | --- | --- |
 | W2-5 | ~~坐席 Copilot 建议~~ ✅ | 已实施：`modules/service/copilot.py`——POST 触发（新鲜建议 2 分钟内幂等复用）、GET 轮询 generating/ok/error、Redis TTL 5 分钟、LLM 不可用落 error 状态不阻塞主链路、归属坐席权限校验；prompt `service/copilot@v1`；端点 `/agent/sessions/{id}/suggest`；浏览器 e2e（17-copilot.spec）全链路通过 |
 | W2-6 | 自动摘要填单 | 会话结束触发摘要生成，预填工单描述（坐席可改） |
-| W2-7 | Pre-chat 表单 | widget 配置化字段（姓名/联系方式/问题类型），入会话元数据 |
+| W2-7 | ~~Pre-chat 表单~~ ✅ | 已实施：widget.js 首次打开渲染选填表单（称呼/联系方式/咨询主题，`data-prechat="off"` 可关），会话建立后 localStorage 记忆不重复填；资料落 `service_sessions.session_meta`（迁移 w2_session_meta，合并语义），坐席端收件箱展示「访客资料」条；浏览器 e2e（18-prechat-widget.spec）通过 |
 | W2-8 | 问题聚类 Top-N | 会话意图聚类（LLM 标注 + 计数），进效率报表 |
 
 ### P2（明确不做）
