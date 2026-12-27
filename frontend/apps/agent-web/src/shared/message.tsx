@@ -1,4 +1,4 @@
-import { formatTime } from "@salebot/ui";
+import { formatTime, MarkdownText } from "@salebot/ui";
 import type { Message } from "@salebot/types";
 
 export type AnyRecord = Record<string, any>;
@@ -12,7 +12,7 @@ export function MessageItem({ message }: { message: Message }) {
     <article className={`message-row ${mine ? "message-mine" : ""}`}>
       <div className="message-meta"><strong>{role}</strong><time>{formatTime(message.created_at)}</time></div>
       <div className={`message-bubble ${message.recalled ? "message-recalled" : ""}`}>
-        {message.recalled ? "该回复已撤回" : message.content}
+        {message.recalled ? "该回复已撤回" : <MarkdownText text={message.content ?? ""} />}
         {!!message.citations?.length && <div className="message-citations">引用 {message.citations.length} 条资料</div>}
       </div>
     </article>
