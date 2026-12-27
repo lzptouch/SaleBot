@@ -28,7 +28,8 @@ export async function request<T = unknown>(path: string, options: RequestInit = 
   }
   const response = await fetch(url, { ...options, headers, credentials: "include" });
   const contentType = response.headers.get("content-type") ?? "";
-  const body = contentType.includes("json") ? await response.json() : await response.text();
+  // 仅 application/json 走解析；application/x-ndjson 等含 "json" 子串的按文本返回
+  const body = contentType.includes("application/json") ? await response.json() : await response.text();
   if (!response.ok) {
     if (response.status === 401) window.dispatchEvent(new CustomEvent("salebot:unauthorized"));
     throw new ApiError(response.status, body?.code ?? "HTTP_ERROR", body?.message ?? `HTTP ${response.status}`, body?.data);

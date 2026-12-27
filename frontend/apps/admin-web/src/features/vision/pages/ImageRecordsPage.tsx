@@ -1,6 +1,22 @@
 import { useState } from "react";
 import { api } from "@salebot/api-client";
 import { asItems, Button, Card, DetailGrid, Feedback, Field, Input, LoadingError, Page, RecordTable, Textarea, time, useAction, useResource,  type Data } from "@salebot/ui";
+
+// W6-7 置信度展示：与后端 IMAGE_CONFIDENCE_THRESHOLD（默认 0.6）同口径
+const CONFIDENCE_THRESHOLD = 0.6;
+
+function ConfidenceBadge({ trade }: { trade: Data | undefined }) {
+  const confidence = Number(trade?.confidence);
+  if (!Number.isFinite(confidence)) return <span className="app-muted">—</span>;
+  const lowFields = Array.isArray(trade?.low_confidence_fields) ? trade.low_confidence_fields : [];
+  const needsReview = confidence < CONFIDENCE_THRESHOLD || lowFields.length > 0;
+  return (
+    <span title={needsReview ? `低置信字段：${lowFields.join(", ") || "整体"}` : undefined}>
+      {Math.round(confidence * 100)}%
+      {needsReview ? <span style={{ marginLeft: 6, padding: "1px 6px", borderRadius: 8, background: "#fef3c7", color: "#b45309", fontSize: 12 }}>待确认</span> : null}
+    </span>
+  );
+}
 export function ImageRecordsPage() {
   const [accountId, setAccountId] = useState("");
   const [keyword, setKeyword] = useState("");
@@ -47,6 +63,7 @@ export function ImageRecordsPage() {
         { key: "account_id", label: "用户" },
         { key: "source", label: "来源", render: (r) => <span>{String(r.source ?? "—")} {r.matched ? "(复用)" : ""}</span> },
         { key: "trade_result", label: "图片类型 / 订单", render: (r) => `${r.trade_result?.scene_type ?? "—"} ${r.trade_result?.order_no ?? r.trade_result?.product_name ?? ""}` },
+        { key: "confidence", label: "置信度", render: (r) => <ConfidenceBadge trade={r.trade_result} /> },
       ]} onOpen={open} openLabel="查看/编辑" />
       <div className="toolbar"><Button variant="secondary" disabled={page <= 1} onClick={() => setPage((p) => p - 1)}>上一页</Button><span className="app-small">共 {String(records.data?.total ?? 0)} 条</span><Button variant="secondary" disabled={page * 15 >= Number(records.data?.total ?? 0)} onClick={() => setPage((p) => p + 1)}>下一页</Button></div>
     </Card>

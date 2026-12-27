@@ -5,3 +5,4 @@ export * from "./data";
 export * from "./format";
 export * from "./feedback";
 export * from "./ChatImageUploader";
+export * from "./markdown";

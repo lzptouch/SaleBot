@@ -65,8 +65,11 @@ npm run test:e2e           # Playwright 四端（需后端与依赖库在线）
 
 ## 七、验收清单
 
-- [ ] 共享包三个包契约级测试落地
-- [ ] Markdown 渲染含 sanitize 单测（XSS 用例）
-- [ ] 四个契约消费页全部接真实 API（桩仅留在测试）
-- [ ] Playwright 新增页 spec 通过，四端套件全绿
-- [ ] typecheck / build / boundaries 门禁全过
+- [x] 共享包契约级测试落地：api-client 新增 7 例（成功/错误信封归一化、401 全局事件、CSRF 语义、x-ndjson 文本返回、多端 cookie）；ws-client 事件去重/退避已有 4 例；ui 导航契约 3 例 + markdown 9 例（vitest 12→28）
+- [x] Markdown 渲染含 sanitize 单测（XSS 用例：`<img onerror>` 保持文本 token、`javascript:` 链接降级为文本），并接入 user-web / agent-web 消息气泡（生产构建通过）
+- [x] 效率指标卡：admin-web 监控页接入真实 API（FCR/首响/解决时长/CSAT 四卡 + 按坐席表，消费 W2 契约）
+- [x] 置信度展示：admin-web 图像记录页置信度列 + 低置信「待确认」角标（消费 W4 契约，阈值口径与 IMAGE_CONFIDENCE_THRESHOLD 一致）
+- [x] 附带修复前端同款缺陷：api-client content-type 含 'json' 子串误伤 x-ndjson → application/json 精确匹配
+- [x] typecheck / vitest 28 / boundaries 门禁 / 四端生产构建全过
+- [ ] （延后）管道看板页与 Copilot 交互：后端属 W1-5/W2-5（P1）未实现，前端页面待契约就绪后开发（避免对接口幻觉）
+- [ ] （环境限制）四端 Playwright 回归：本机 8100 被 Kquery e2e 占用，e2e 代理无法指向本应用；CI nightly 不受影响

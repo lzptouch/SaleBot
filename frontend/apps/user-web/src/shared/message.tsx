@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import { Button, Empty, formatTime } from "@salebot/ui";
+import { Button, Empty, formatTime, MarkdownText } from "@salebot/ui";
 import type { Message } from "@salebot/types";
 
 export type AnyRecord = Record<string, any>;
@@ -59,7 +59,7 @@ export function MessageItem({ message, extra, onQuickBuy }: { message: Message; 
     <article className={`message-row ${mine ? "message-mine" : ""}`}>
       <div className="message-meta"><strong>{messageRole(message)}</strong><time>{formatTime(message.created_at)}</time></div>
       <div className={`message-bubble ${message.recalled ? "message-recalled" : ""}`}>
-        {message.recalled ? "该回复已撤回" : (message.display_text ?? message.content)}
+        {message.recalled ? "该回复已撤回" : <MarkdownText text={message.display_text ?? message.content ?? ""} />}
         {!message.recalled && message.attachments?.map((att, index) => att.mime?.startsWith("image/") && <img key={index} src={att.url} alt={att.filename ?? "图片"} style={{ maxWidth: 260, maxHeight: 200, borderRadius: 8, display: "block", margin: "6px 0" }} />)}
         {!message.recalled && message.cards?.filter((card) => card.kind === "image").map((card, index) => <img key={`card-${index}`} src={card.url} alt={card.filename ?? "图片"} style={{ maxWidth: 260, maxHeight: 200, borderRadius: 8, display: "block", margin: "6px 0" }} />)}
         {!message.recalled && message.cards?.filter((card) => card.kind === "order" || card.kind === "refund").map((card, index) => <OrderCardView key={`order-${index}`} card={card} />)}
