@@ -189,3 +189,19 @@ async def done_followup(followup_id: str, account: Account = Depends(require_per
 @router.post("/notes")
 async def create_note(payload: dict[str, Any], account: Account = Depends(require_permission("account:self.write"))):
     return ok(await operations.create_note(account, payload))
+
+
+@router.post("/sessions/{session_id}/suggest")
+async def request_suggestion(session_id: str, account: Account = Depends(require_permission("service:session.write"))):
+    """坐席 Copilot：触发建议生成（W2-5）；新鲜建议幂等复用。"""
+    from app.modules.service import copilot
+
+    return ok(await copilot.request_suggestion(session_id, account.id, account))
+
+
+@router.get("/sessions/{session_id}/suggest")
+async def get_suggestion(session_id: str, account: Account = Depends(require_permission("service:session.write"))):
+    """坐席 Copilot：轮询当前建议状态（generating/ok/error）。"""
+    from app.modules.service import copilot
+
+    return ok(await copilot.get_suggestion(session_id))

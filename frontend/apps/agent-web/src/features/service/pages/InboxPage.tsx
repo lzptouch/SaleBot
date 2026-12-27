@@ -105,6 +105,39 @@ export default function InboxPage() {
     return inTab && (!domain || task.domain === domain);
   });
   const canSend = selected?.status === "accepted" && selected.assignee_id === account?.id;
+  const isServiceSession = selected?.domain === "service";
+  const [suggestion, setSuggestion] = useState<AnyRecord | null>(null);
+  const [suggesting, setSuggesting] = useState(false);
+  const [showCitations, setShowCitations] = useState(false);
+
+  async function requestSuggestion() {
+    if (!selected || !isServiceSession || !canSend || suggesting) return;
+    setSuggesting(true);
+    setSuggestion(null);
+    setShowCitations(false);
+    try {
+      await api.post(`/agent/sessions/${selected.ref_id}/suggest`, {});
+      // 轮询直至生成完成（generating → ok/error），最长约 30 秒
+      for (let attempt = 0; attempt < 15; attempt += 1) {
+        await new Promise((resolve) => setTimeout(resolve, 2000));
+        const state = await api.get<AnyRecord>(`/agent/sessions/${selected.ref_id}/suggest`);
+        if (state?.status && state.status !== "generating") {
+          setSuggestion(state);
+          break;
+        }
+        if (attempt === 14) setSuggestion({ status: "error", message: "建议生成超时，请重试" });
+      }
+    } catch (err) {
+      setSuggestion({ status: "error", message: errorText(err, "建议生成失败") });
+    } finally {
+      setSuggesting(false);
+    }
+  }
+
+  function insertSuggestion() {
+    if (!suggestion?.text) return;
+    setDraft((prev) => (prev.trim() ? `${prev.trim()}\n${suggestion.text}` : suggestion.text));
+  }
 
   async function accept() {
     if (!selected) return;
@@ -184,7 +217,28 @@ export default function InboxPage() {
           {!selected ? <div className="empty-chat"><div><strong>选择一个任务开始处理</strong>接入后可查看完整消息并回复客户</div></div> : taskLoading ? <Spinner label="正在加载任务…" /> : <>
             <div className="app-small app-muted">业务编号：{selected.ref_id}　客户：{selected.account_id}</div>
             {messageLoading ? <Spinner label="正在加载消息…" /> : <div className="message-list">{messages.length ? messages.map((message, index) => <MessageItem key={message.id ?? message.msg_id ?? index} message={message} />) : <Empty>暂无会话消息</Empty>}</div>}
-            {canSend ? <div className="message-composer"><div className="quick-replies">{quickReplies.map((reply) => <button type="button" key={reply} disabled={sending} onClick={() => void sendText(reply)}>{reply}</button>)}</div><form onSubmit={submitMessage}><Textarea value={draft} onChange={(event) => setDraft(event.target.value)} placeholder="输入回复内容，或点击上方快捷回复直接发送" maxLength={2000} /><div className="composer-foot"><span className="app-small app-muted">回复将实时发送给客户</span><Button type="submit" disabled={sending || !draft.trim()}>{sending ? "发送中…" : "发送回复"}</Button></div></form></div> : <div className="message-composer app-muted">{["pending", "queued", "assigned"].includes(selected.status) ? "请先接入任务，再回复客户。" : "该任务已结束，仅供查看。"}</div>}
+            {canSend ? <div className="message-composer">
+              {isServiceSession && <div className="copilot-bar" style={{ border: "1px solid #e2e8f0", borderRadius: 8, padding: "8px 10px", marginBottom: 8, background: "#f8fafc" }}>
+                {suggesting && <span className="app-small app-muted"><Spinner /> 正在生成建议…</span>}
+                {!suggesting && suggestion?.status === "ok" && <>
+                  <div className="app-small" style={{ marginBottom: 4 }}><strong>智能建议</strong>（可编辑后发送）</div>
+                  <div style={{ lineHeight: 1.6 }}>{suggestion.text}</div>
+                  {!!(suggestion.citations ?? []).length && <div style={{ marginTop: 4 }}>
+                    <button type="button" className="app-link" onClick={() => setShowCitations((v) => !v)}>{showCitations ? "收起引用" : `引用来源（${suggestion.citations.length}）`}</button>
+                    {showCitations && <ul className="app-small app-muted" style={{ margin: "4px 0 0", paddingLeft: 18 }}>{suggestion.citations.map((c: AnyRecord, i: number) => <li key={i}>{c.title ?? `资料 ${i + 1}`}</li>)}</ul>}
+                  </div>}
+                  <div className="app-actions" style={{ marginTop: 6 }}>
+                    <Button variant="secondary" onClick={insertSuggestion}>插入输入框</Button>
+                    <Button variant="secondary" onClick={() => void requestSuggestion()}>重新生成</Button>
+                  </div>
+                </>}
+                {!suggesting && suggestion?.status === "error" && <>
+                  <span className="app-small" style={{ color: "#b45309" }}>{suggestion.message ?? "建议暂不可用"}</span>
+                  <Button variant="secondary" onClick={() => void requestSuggestion()}>重试</Button>
+                </>}
+                {!suggesting && !suggestion && <Button variant="secondary" onClick={() => void requestSuggestion()}>生成智能建议</Button>}
+              </div>}
+              <div className="quick-replies">{quickReplies.map((reply) => <button type="button" key={reply} disabled={sending} onClick={() => void sendText(reply)}>{reply}</button>)}</div><form onSubmit={submitMessage}><Textarea value={draft} onChange={(event) => setDraft(event.target.value)} placeholder="输入回复内容，或点击上方快捷回复直接发送" maxLength={2000} /><div className="composer-foot"><span className="app-small app-muted">回复将实时发送给客户</span><Button type="submit" disabled={sending || !draft.trim()}>{sending ? "发送中…" : "发送回复"}</Button></div></form></div> : <div className="message-composer app-muted">{["pending", "queued", "assigned"].includes(selected.status) ? "请先接入任务，再回复客户。" : "该任务已结束，仅供查看。"}</div>}
             {canSend && <div className="app-grid-2">
               <div><Field label="转接给在线客服"><select className="sb-input" value={targetId} onChange={(event) => setTargetId(event.target.value)}><option value="">选择客服</option>{agents.filter((agent) => agent.presence === "online" && agent.id !== account?.id).map((agent) => <option key={agent.id} value={agent.id}>{agent.display_name}（当前 {agent.current_load} 个）</option>)}</select></Field><Button variant="secondary" disabled={!targetId} onClick={() => void transfer()}>确认转接</Button></div>
               <div><Field label="结束结论"><Input value={resolution} onChange={(event) => setResolution(event.target.value)} placeholder="例如：订单问题已解决" /></Field><Button variant="danger" disabled={!resolution.trim()} onClick={() => void resolve()}>结束任务</Button></div>
