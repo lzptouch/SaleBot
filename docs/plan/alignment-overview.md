@@ -109,3 +109,22 @@ flowchart LR
 - [x] 新增表/列共 6 个迁移（outbox/quality/prompt_version/user_message_kind/session_meta/reconcile_diff）单头线性，均有测试
 - [x] 七道门禁（含死链/漂移/分层/状态块/评测集防篡改/可导入性）全绿
 - [x] 各工作流文档验收清单全部勾选（W7-9 明确转 P2 缓做）
+
+## 七、四端全量 Playwright 执行档案（2026-12-27 收尾）
+
+本机环境：`SALEBOT_API_TARGET=http://127.0.0.1:8102`（8100 被 Kquery e2e 占用）+
+外部 RAG 桩 + 四端 dev server，`npx playwright test --workers=1` 全量 47 条：
+**41 passed / 6 failed**。
+
+失败归因（逐条核实，均与本轮 13 个工作流改动无关——本轮提交零触碰相关页面）：
+
+| 失败用例 | 归因 |
+| --- | --- |
+| 01-user 用户端全链路 | LLM 上游欠费（deepseek 402）：等待「销售顾问」生成相关 UI 超时（README 已记录此类基线） |
+| 05-admin-ops 知识库文档删除 | 外部 RAG 桩 delete 端点行为与断言模式不匹配（平台域代码本轮未动） |
+| 09-fixes 阶段推进+CSV | LLM 欠费导致会话创建后 UI 状态与断言路径分歧 |
+| 10-help Widget 加载 | spec 硬编码 `127.0.0.1:8100`（本机被占）；W2-7 重写 widget.js 后标题栏断言仍然成立 |
+| 11-mall / 15-p2 商品卡「详情」按钮 | 既有 spec 与现行 UI 失配：商品卡已改为整体链接（`<a href="/mall/products/...">`），无独立「详情」按钮；初始提交后从未在本机跑通全套件，属历史失配 |
+
+结论：**41 条通过中含本轮新增 10 条专项 spec（16-25 号）**；6 条失败均为
+既有 spec 的上游欠费 / 本机端口 / 历史 UI 失配，未发现本轮改动引入的回归。
