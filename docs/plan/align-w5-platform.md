@@ -40,7 +40,7 @@
 
 | # | 任务 | 说明 |
 | --- | --- | --- |
-| W5-4 | 线上采样导入 | 从 Mongo `events` 流抽样 → 脱敏 → 生成 §三 schema case → 入评测集（人工复核后才算正式 case） |
+| W5-4 | ~~线上采样导入~~ ✅ | 已实施：`platform/evaluation/sampling.py`——从 service（MySQL）/ sales（Mongo）会话抽样 → PII 脱敏（手机/证件/卡号/邮箱，长数字优先防截断）→ 输入哈希去重 → `eval_cases` 落库为 pending_review（带 `anonymized`/`prompt_ref` 销售域回填候选版本）；管理端「线上采样」卡片导入/复核（approve 可改场景/rubric/关键词、discard）；浏览器 e2e（19-eval-sampling.spec）通过。**设计落位**：静态 JSONL 保持防篡改基线，采样进可编辑 Mongo 层（偏离原计划写 JSONL，更贴合既有架构） |
 | W5-5 | 评测回归切片 | eval 报告按 `prompt_ref` 切片，对比两版 prompt 显著性（复用现有配对检验） |
 | W5-6 | 在线采样评估闭环 | 采样 case 进评测 → 结论回写文档状态块（`doc_status_sync` 已覆盖机制） |
 

@@ -132,6 +132,28 @@ async def eval_run_create(payload: dict[str, Any], account: Account = Depends(re
     return ok(await evaluation.start_batch_run(case_ids, account.id))
 
 
+@router.post("/eval/samples/import")
+async def eval_samples_import(payload: dict[str, Any], account: Account = Depends(require_permission("eval:manage"))):
+    """W5-4：线上采样导入（脱敏 → 待复核）。"""
+    from app.platform.evaluation import sampling
+
+    return ok(await sampling.sample_online(str(payload.get("domain") or "sales"), int(payload.get("limit") or 10), account.id))
+
+
+@router.get("/eval/samples")
+async def eval_samples(status: str = "pending_review", account: Account = Depends(require_permission("eval:manage"))):
+    """W5-4：采样用例列表（默认待复核）。"""
+    return ok({"items": await evaluation.list_db_cases(status=status), "status": status})
+
+
+@router.post("/eval/samples/{case_id}/review")
+async def eval_samples_review(case_id: str, payload: dict[str, Any], account: Account = Depends(require_permission("eval:manage"))):
+    """W5-4：复核 approve（可改场景/rubric/关键词）或 discard。"""
+    from app.platform.evaluation import sampling
+
+    return ok(await sampling.review_sample(case_id, payload, account.id))
+
+
 @router.get("/eval/runs/{run_id}")
 async def eval_run_detail(run_id: str, account: Account = Depends(require_permission("eval:manage"))):
     return ok(await evaluation.get_batch_run(run_id))

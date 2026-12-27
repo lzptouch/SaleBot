@@ -1256,3 +1256,64 @@ async def test_widget_prechat_profile_attached_to_session_meta():
         async with SessionLocal() as db:
             await db.execute(sql_delete(ServiceSession).where(ServiceSession.id == session.id))
             await db.commit()
+
+
+# ---------- W5-4 评测线上采样 ----------
+
+
+def test_eval_anonymize_text_patterns():
+    from app.platform.evaluation.sampling import anonymize_text
+
+    assert anonymize_text("联系我 13812345678 或 abc@test.com") == "联系我 [已脱敏-手机] 或 [已脱敏-邮箱]"
+    assert anonymize_text("证件 110101199003077758") == "证件 [已脱敏-证件]"
+    assert anonymize_text("卡号 6222020200112233445 谢谢") == "卡号 [已脱敏-卡号] 谢谢"
+    assert anonymize_text("普通咨询内容") == "普通咨询内容"
+    assert anonymize_text("") == ""
+
+
+@pytest.mark.asyncio
+async def test_eval_sample_online_import_and_review():
+    # 预置一条含手机号的客服用户消息，验证采样脱敏入库
+    from sqlalchemy import delete as sql_delete
+
+    from app.bootstrap.models import ServiceMessage
+    from app.platform.evaluation.sampling import anonymize_text, review_sample, sample_online
+    from app.shared.db import SessionLocal, gen_id
+    from app.shared.mongo import collection
+
+    session_id = f"sess_sample_{time.time_ns()}"
+    async with SessionLocal() as db:
+        db.add(ServiceMessage(id=gen_id("msg"), session_id=session_id, seq=1, sender_role="user", sender_id="acc_ut", content="我的电话是 13912345678，请回电"))
+        await db.commit()
+    try:
+        result = await sample_online("service", 5, "admin_ut")
+        assert result["imported"] >= 1
+
+        samples = await collection("eval_cases").find({"source": "online_sample", "status": "pending_review"}, {"_id": 0}).sort("updated_at", -1).to_list(None)
+        assert samples, "应有待复核采样"
+        case = samples[0]
+        assert case["anonymized"] is True
+        assert "13912345678" not in case["input"] and "[已脱敏-手机]" in case["input"]
+        assert case["scene"] == "service_return"
+        assert case["rubric"] == ""  # 复核前无 rubric
+
+        # 复核：approve 附带 rubric 与关键词 → reviewed
+        reviewed = await review_sample(case["id"], {"action": "approve", "rubric": "先安抚再核实订单", "expected_keywords": ["订单", "核实"]}, "admin_ut")
+        assert reviewed["status"] == "reviewed"
+        assert reviewed["rubric"] == "先安抚再核实订单"
+        assert reviewed["expected_keywords"] == ["订单", "核实"]
+
+        # discard 另一条例外路径
+        discarded = await review_sample(case["id"], {"action": "discard"}, "admin_ut")
+        assert discarded["status"] == "discarded"
+
+        # 未知域被拒
+        from app.shared.errors import DomainError
+
+        with pytest.raises(DomainError):
+            await sample_online("mall", 5, "admin_ut")
+    finally:
+        async with SessionLocal() as db:
+            await db.execute(sql_delete(ServiceMessage).where(ServiceMessage.session_id == session_id))
+            await db.commit()
+        await collection("eval_cases").delete_many({"source": "online_sample", "input": anonymize_text("我的电话是 13912345678，请回电")})

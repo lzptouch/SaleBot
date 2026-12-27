@@ -251,11 +251,15 @@ from app.shared.mongo import collection  # noqa: E402
 from app.shared.utils import spawn_background  # noqa: E402
 
 
-async def list_db_cases(scene: str = "") -> list[dict[str, Any]]:
-    query = {"scene": scene} if scene else {}
+async def list_db_cases(scene: str = "", status: str = "") -> list[dict[str, Any]]:
+    query: dict[str, Any] = {}
+    if scene:
+        query["scene"] = scene
+    if status:
+        query["status"] = status  # W5-4：pending_review / reviewed / discarded
     cursor = collection("eval_cases").find(query, {"_id": 0}).sort("updated_at", -1).limit(200)
     rows = await cursor.to_list(length=None)
-    return rows or cases(scene)
+    return rows or ([] if status else cases(scene))
 
 
 async def save_db_case(payload: dict[str, Any], actor_id: str) -> dict[str, Any]:
@@ -270,6 +274,10 @@ async def save_db_case(payload: dict[str, Any], actor_id: str) -> dict[str, Any]
         "updated_by": actor_id,
         "updated_at": datetime.now(UTC).isoformat(),
     }
+    # W5-4：采样相关可选字段透传（人工新建用例不带则保持缺省）
+    for extra in ("source", "status", "prompt_ref", "anonymized", "collected_at", "source_ref"):
+        if extra in payload:
+            case[extra] = payload[extra]
     if not case["input"]:
         raise DomainError("VALIDATION_ERROR", "用例输入必填", 422)
     await collection("eval_cases").update_one({"id": case_id}, {"$set": case, "$setOnInsert": {"created_at": case["updated_at"]}}, upsert=True)
