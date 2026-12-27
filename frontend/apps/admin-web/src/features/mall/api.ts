@@ -1,4 +1,5 @@
 import { api } from "@salebot/api-client";
+import type { Data } from "@salebot/ui";
 import type { MallBanner, MallCategoryNode, MallCoupon, MallOrder, MallProduct, MallRecommendItem, MallSku } from "@salebot/types";
 
 export type Paged<T> = { items: T[]; total: number; page: number; page_size: number };
@@ -108,7 +109,12 @@ export const adminMallApi = {
   refundOrder: (id: string, reason: string) =>
     api.post<{ order: MallOrder }>(`/admin/mall/orders/${encodeURIComponent(id)}/refund`, { reason }),
 
-  stats: () => api.get<MallStats>("/admin/mall/stats"),
+  reconcileImport: (channel: string, records: unknown) => api.post<Data>("/admin/mall/reconcile/import", { channel, records }),
+  reconcileDiffs: (status = "") => api.get<{ items: Data[] }>(`/admin/mall/reconcile/diffs${status ? `?status=${status}` : ""}`),
+  reconcileResolve: (diffId: number, action: string, note: string) => api.post<Data>(`/admin/mall/reconcile/diffs/${diffId}/resolve`, { action, note }),
+  refundAutoRule: () => api.get<{ enabled: boolean; max_amount: number }>("/admin/mall/refund-auto-rule"),
+  saveRefundAutoRule: (body: Data) => api.put<Data>("/admin/mall/refund-auto-rule", body),
+  stats: (category_id = "") => api.get<MallStats>(`/admin/mall/stats${category_id ? `?category_id=${encodeURIComponent(category_id)}` : ""}`),
 
   categoryTree: () => api.get<{ items: MallCategoryNode[] }>("/admin/mall/categories/tree"),
   createCategory: (body: { name: string; parent_id?: string; icon?: string; sort_order?: number; status?: string }) =>

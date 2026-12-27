@@ -8,7 +8,7 @@ from __future__ import annotations
 from decimal import Decimal
 from typing import Any
 
-from sqlalchemy import delete, func, select, update
+from sqlalchemy import delete, func, or_, select, update
 
 from app.bootstrap.models import CartItem, Order, OrderItem, Product
 from app.modules.mall import catalog, notify, states
@@ -463,9 +463,33 @@ async def delete_product(product_id: str) -> dict[str, Any]:
             return {"id": product_id, "removed": True, "skus_removed": int(sku_count or 0)}
 
 
-async def mall_stats() -> dict[str, Any]:
-    """交易看板：订单量 / 成交额 / 客单价 / 分类分布。"""
+async def mall_stats(category_id: str = "") -> dict[str, Any]:
+    """交易看板：订单量 / 成交额 / 客单价 / 分类分布；可按类目切片（W3-7）。"""
     async with SessionLocal() as db:
+        paid_statuses = [states.ORDER_PAID, states.ORDER_COMPLETED]
+        if category_id:
+            # 类目切片：成交额与订单数按「含该类目明细且已支付/完成」的订单聚合
+            item_rows = (
+                await db.execute(
+                    select(OrderItem.order_id, OrderItem.subtotal)
+                    .join(Product, Product.id == OrderItem.product_id)
+                    .join(Order, Order.id == OrderItem.order_id)
+                    .where(or_(Product.category_id == category_id, Product.category == category_id), Order.status.in_(paid_statuses))
+                )
+            ).all()
+            revenue_value = money(sum(money(subtotal) for _oid, subtotal in item_rows))
+            paid_count = len({oid for oid, _sub in item_rows})
+            stats = {
+                "total_orders": int(paid_count or 0),
+                "paid_orders": paid_count,
+                "completed_orders": 0,
+                "revenue": float(revenue_value),
+                "avg_order_amount": float(money(revenue_value / paid_count)) if paid_count else 0.0,
+                "category_slice": category_id,
+                "generated_at": utcnow_iso(),
+            }
+            stats.update(await _stats_enhanced(db))  # 增强指标（趋势/漏斗）为全局口径，切片视图不重复过滤
+            return stats
         total_orders = await db.scalar(select(func.count()).select_from(Order))
         paid_orders = await db.scalar(
             select(func.count()).select_from(Order).where(Order.status == states.ORDER_PAID)
@@ -503,7 +527,7 @@ async def mall_stats() -> dict[str, Any]:
         return stats
 
 
-async def _stats_enhanced(db) -> dict[str, Any]:
+async def _stats_enhanced(db, category_id: str = "") -> dict[str, Any]:
     """P1 看板增强：GMV 趋势 / 转化漏斗 / 复购率 / 商品动销 / 退款原因分布。"""
     from datetime import timedelta
 

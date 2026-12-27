@@ -1477,3 +1477,134 @@ async def test_problem_clusters_aggregation(closed_session_with_messages):
     assert sum(1 for item in data["items"] if item["cluster"] == "退款退货") == 1
     for item in data["items"]:
         assert 0 < item["share"] <= 1
+
+
+# ---------- 收尾 P1：W3-5 对账 / W3-6 退款自动化 / W3-7 看板切片 / W4-6 标注进评测 ----------
+
+
+@pytest.fixture
+async def paid_order_with_payment():
+    """已支付订单 + 成功流水 + 明细，供对账/退款自动化/看板切片共用。"""
+    from sqlalchemy import delete as sql_delete
+
+    from app.bootstrap.models import Order, OrderItem, Payment, Product
+    from app.modules.mall import states
+    from app.shared.db import SessionLocal, gen_id, utcnow
+
+    uid = time.time_ns()
+    product = Product(id=gen_id("prod"), sku=f"SKU{uid}", title=f"对账商品{uid}", price=100, min_price=100, stock=10, category_id=f"cat_ut_{uid}", category="测试类", status="on")
+    order = Order(id=gen_id("ord"), order_no=f"RC{uid}", account_id=f"acc_rc_{uid}", status=states.ORDER_PAID, pay_amount=100, paid_at=utcnow())
+    item = OrderItem(id=gen_id("oi"), order_id=order.id, product_id=product.id, title=product.title, price=100, quantity=1, subtotal=100)
+    payment = Payment(id=gen_id("pay"), payment_no=f"PAY{uid}", order_id=order.id, order_no=order.order_no, account_id=order.account_id, amount=100, method="mock", channel="sandbox", status="success", provider_txn_id=f"TXN{uid}")
+    async with SessionLocal() as db:
+        db.add_all([product, order, item, payment])
+        await db.commit()
+    yield {"order": order, "item": item, "payment": payment, "uid": uid, "category_id": product.category_id}
+    async with SessionLocal() as db:
+        for model, column, value in [(Payment, Payment.order_id, order.id), (OrderItem, OrderItem.order_id, order.id), (Order, Order.id, order.id), (Product, Product.id, product.id)]:
+            await db.execute(sql_delete(model).where(column == value))
+        await db.commit()
+
+
+@pytest.mark.asyncio
+async def test_reconcile_import_creates_and_resolves_diffs(paid_order_with_payment):
+    from sqlalchemy import delete as sql_delete
+
+    from app.modules.mall import reconcile
+    from app.shared.db import SessionLocal
+
+    txn = paid_order_with_payment["payment"].provider_txn_id
+    # 一致记录匹配；未知流水/金额不符各建差异单
+    result = await reconcile.import_records("sandbox", [
+        {"txn_id": txn, "order_no": "", "amount": 100, "status": "success"},
+        {"txn_id": f"GHOST-{paid_order_with_payment['uid']}", "order_no": "NOPE", "amount": 66, "status": "success"},
+        {"txn_id": txn, "order_no": "", "amount": 999, "status": "success"},
+    ], "admin_ut")
+    assert result["matched"] == 1 and result["diffs_created"] == 2
+    # 重复导入不重复建单
+    again = await reconcile.import_records("sandbox", [{"txn_id": f"GHOST-{paid_order_with_payment['uid']}", "order_no": "NOPE", "amount": 66, "status": "success"}], "admin_ut")
+    assert again["diffs_created"] == 0 and again["skipped"] == 1
+
+    diffs = await reconcile.list_diffs("pending")
+    ghost = next(d for d in diffs["items"] if d["txn_id"] == f"GHOST-{paid_order_with_payment['uid']}")
+    assert ghost["diff_type"] == "missing_local"
+    resolved = await reconcile.resolve_diff(ghost["id"], "resolve", "人工补单", "admin_ut")
+    assert resolved["status"] == "resolved"
+    # 已核销不可重复
+    from app.shared.errors import DomainError
+
+    with pytest.raises(DomainError):
+        await reconcile.resolve_diff(ghost["id"], "ignore", "", "admin_ut")
+    async with SessionLocal() as db:
+        await db.execute(sql_delete(reconcile.MallReconcileDiff).where(reconcile.MallReconcileDiff.txn_id.like(f"%{paid_order_with_payment['uid']}%")))
+        await db.commit()
+
+
+@pytest.mark.asyncio
+async def test_refund_auto_approve_rule(paid_order_with_payment):
+    from sqlalchemy import delete as sql_delete
+
+    from app.modules.mall import refund
+    from app.modules.mall.models import MallRefundRequest
+    from app.shared.db import SessionLocal
+
+    account_id = paid_order_with_payment["order"].account_id
+    item_id = paid_order_with_payment["item"].id
+    try:
+        await refund.save_auto_rule({"enabled": True, "max_amount": 50}, "admin_ut")
+        small = await refund.create_request(account_id, paid_order_with_payment["order"].id, {"order_item_id": item_id, "type": "refund_only", "reason": "小额自动审批", "amount": 30})
+        # 自动审批后仅退款直接执行 → 终态 refunded
+        assert small["status"] == "refunded" and "auto_approve" in small["operator_note"]
+
+        # 超出阈值 → 保持待审
+        await refund.save_auto_rule({"enabled": True, "max_amount": 10}, "admin_ut")
+        # 同明细可退余额 70，再申请 20 超阈值
+        large = await refund.create_request(account_id, paid_order_with_payment["order"].id, {"order_item_id": item_id, "type": "refund_only", "reason": "超额需人工", "amount": 20})
+        assert large["status"] == "applied"
+
+        # 规则读取与边界
+        rule = await refund.get_auto_rule()
+        assert rule["enabled"] is True and rule["max_amount"] == 10
+        await refund.save_auto_rule({"enabled": False, "max_amount": 50}, "admin_ut")
+    finally:
+        async with SessionLocal() as db:
+            await db.execute(sql_delete(MallRefundRequest).where(MallRefundRequest.order_id == paid_order_with_payment["order"].id))
+            await db.commit()
+
+
+@pytest.mark.asyncio
+async def test_mall_stats_category_slice(paid_order_with_payment):
+    from app.modules.mall import service as mall_service
+
+    category_id = paid_order_with_payment["category_id"]
+    sliced = await mall_service.mall_stats(category_id=category_id)
+    assert sliced["category_slice"] == category_id
+    assert sliced["revenue"] >= 100 and sliced["paid_orders"] >= 1
+    full = await mall_service.mall_stats()
+    assert "category_slice" not in full and full["revenue"] >= sliced["revenue"]
+
+
+@pytest.mark.asyncio
+async def test_annotation_converts_to_eval_sample():
+    from app.modules.vision.annotation_eval import convert_annotation_to_sample
+    from app.modules.vision.pipeline import repository
+    from app.shared.mongo import collection
+
+    doc = await repository.save_annotation("img_eval_ut", {"order_no": "REAL999", "amount": 699}, "admin_ut")
+    try:
+        case = await convert_annotation_to_sample(doc["annotation_id"], "admin_ut")
+        assert case["status"] == "pending_review"
+        assert case["scene"] == "service_return"
+        assert case["expected_keywords"] == ["amount", "order_no"]
+        assert "REAL999" in case["input"] and "人工标注" in case["rubric"]
+        # 幂等：同 annotation 转两次同 case id
+        again = await convert_annotation_to_sample(doc["annotation_id"], "admin_ut")
+        assert again["id"] == case["id"]
+        # 清理评测用例
+        await collection("eval_cases").delete_many({"id": case["id"]})
+        from app.shared.errors import DomainError
+
+        with pytest.raises(DomainError):
+            await convert_annotation_to_sample("ann-nonexistent", "admin_ut")
+    finally:
+        await collection("vision_annotations").delete_many({"annotation_id": doc["annotation_id"]})

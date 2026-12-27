@@ -308,6 +308,27 @@ async def export_annotations(
     return PlainTextResponse(body + ("\n" if body else ""), media_type="application/x-ndjson")
 
 
+@router.get("/annotations")
+async def list_annotations(limit: int = 50, account: Account = Depends(require_permission("image:config.write"))):
+    """标注列表（W4-6）：供「转评测采样」操作。"""
+    from app.shared.mongo import collection
+
+    limit = max(1, min(200, limit))
+    cursor = collection("vision_annotations").find({}, {"_id": 0}).sort("created_at", -1).limit(limit)
+    rows = [dict(doc) async for doc in cursor]
+    return ok({"items": rows, "total": len(rows)})
+
+
+@router.post("/annotations/{annotation_id}/to-eval")
+async def annotation_to_eval(annotation_id: str, account: Account = Depends(require_permission("image:config.write"))):
+    """W4-6：标注转评测采样——修正字段生成 rubric/关键词，入待复核队列。"""
+    from app.modules.vision.annotation_eval import convert_annotation_to_sample
+
+    case = await convert_annotation_to_sample(annotation_id, account.id)
+    await audit(account.id, "admin", "image.annotation.to_eval", "eval_case", case["id"], after={"annotation_id": annotation_id})
+    return ok(case)
+
+
 @router.get("/quality")
 async def image_quality(days: int = 30, account: Account = Depends(require_permission("image:read"))):
     """解析质量看板（W4-5）：低置信率 / 字段缺失率 / 按场景切片。"""

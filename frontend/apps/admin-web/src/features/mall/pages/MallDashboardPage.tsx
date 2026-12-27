@@ -6,18 +6,24 @@ export default function MallDashboardPage() {
   const [stats, setStats] = useState<MallStats | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
+  const [categoryId, setCategoryId] = useState("");
+  const [categoryOptions, setCategoryOptions] = useState<Array<{ value: string; label: string }>>([]);
 
-  const load = useCallback(async () => {
+  const load = useCallback(async (slice = categoryId) => {
     setLoading(true);
     setError("");
     try {
-      setStats(await adminMallApi.stats());
+      const data = await adminMallApi.stats(slice);
+      setStats(data);
+      if (!slice && data.categories?.length) {
+        setCategoryOptions(data.categories.map((c) => ({ value: String(c.category), label: `${c.category}（${c.count}）` })));
+      }
     } catch (err) {
       setError(err instanceof Error ? err.message : "看板数据加载失败");
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [categoryId]);
 
   useEffect(() => {
     void load();
@@ -27,8 +33,15 @@ export default function MallDashboardPage() {
     <Page
       title="商城交易看板"
       description="统计口径：成交额 = 已支付 + 已完成订单的应付金额合计。"
-      actions={<Button variant="secondary" onClick={() => void load()}>刷新</Button>}
+      actions={<div className="filters">
+        <select className="sb-input" aria-label="类目切片" value={categoryId} onChange={(e) => { setCategoryId(e.target.value); void load(e.target.value); }}>
+          <option value="">全部分类</option>
+          {categoryOptions.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
+        </select>
+        <Button variant="secondary" onClick={() => void load()}>刷新</Button>
+      </div>}
     >
+      {categoryId && <div className="app-small" style={{ marginBottom: 8, color: "#2563eb" }}>类目切片视图：{categoryId}（趋势/漏斗等全局指标不随切片过滤）</div>}
       <LoadingError loading={loading} error={error} />
       {stats ? (
         <>

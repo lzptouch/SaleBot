@@ -16,6 +16,7 @@ from app.modules.mall.models import (
     ProductSku,
     UserMessage,
 )
+from app.modules.mall.reconcile import MallReconcileDiff  # noqa: F401
 from app.modules.sales.models import (
     CartItem,
     Order,
@@ -68,6 +69,7 @@ __all__ = [
     'MallCategory',
     'MallCoupon',
     'MallFavorite',
+    'MallReconcileDiff',
     'MallRecommend',
     'MallReview',
     'MallSeckillItem',

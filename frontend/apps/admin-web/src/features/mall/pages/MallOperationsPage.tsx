@@ -17,7 +17,7 @@ import {
 import type { MallBanner, MallCategoryNode, MallProduct } from "@salebot/types";
 import { adminMallApi, type MallReview, type SeckillSession } from "../api";
 
-type TabKey = "banners" | "categories" | "recommends" | "coupons" | "reviews" | "seckill";
+type TabKey = "banners" | "categories" | "recommends" | "coupons" | "reviews" | "seckill" | "reconcile" | "refundAuto";
 const TABS: Array<{ key: TabKey; label: string }> = [
   { key: "banners", label: "轮播 Banner" },
   { key: "categories", label: "类目树" },
@@ -25,6 +25,8 @@ const TABS: Array<{ key: TabKey; label: string }> = [
   { key: "coupons", label: "优惠券与推送" },
   { key: "reviews", label: "评价审核" },
   { key: "seckill", label: "秒杀场次" },
+  { key: "reconcile", label: "对账中心" },
+  { key: "refundAuto", label: "退款自动化" },
 ];
 
 export default function MallOperationsPage() {
@@ -38,7 +40,7 @@ export default function MallOperationsPage() {
           </button>
         ))}
       </div>
-      {tab === "banners" ? <BannerPanel /> : tab === "categories" ? <CategoryPanel /> : tab === "recommends" ? <RecommendPanel /> : tab === "coupons" ? <CouponPanel /> : tab === "reviews" ? <ReviewPanel /> : <SeckillPanel />}
+      {tab === "banners" ? <BannerPanel /> : tab === "categories" ? <CategoryPanel /> : tab === "recommends" ? <RecommendPanel /> : tab === "coupons" ? <CouponPanel /> : tab === "reviews" ? <ReviewPanel /> : tab === "reconcile" ? <ReconcilePanel /> : tab === "refundAuto" ? <RefundAutoPanel /> : <SeckillPanel />}
       <PointsAndRemindPanel />
     </Page>
   );
@@ -580,5 +582,129 @@ function GrantBox({ onError, onNotice }: { onError: (msg: string) => void; onNot
       <Field label="用户 ID（逗号分隔，留空全量）"><Input value={accounts} onChange={(e) => setAccounts(e.target.value)} /></Field>
       <Button onClick={() => void adminMallApi.grantCoupon(couponId, accounts.split(",").map((s) => s.trim()).filter(Boolean)).then((r) => onNotice(`发券成功：已发放 ${r.granted} 张并推送通知`)).catch((err) => onError(err.message))}>发放优惠券</Button>
     </div>
+  );
+}
+
+function ReconcilePanel() {
+  const [channel, setChannel] = useState("sandbox");
+  const [raw, setRaw] = useState("");
+  const [message, setMessage] = useState("");
+  const [error, setError] = useState("");
+  const [diffs, setDiffs] = useState<Data[]>([]);
+  const [loading, setLoading] = useState(false);
+
+  async function loadDiffs() {
+    const data = await adminMallApi.reconcileDiffs("pending");
+    setDiffs(data.items as Data[]);
+  }
+  useEffect(() => { void loadDiffs().catch(() => undefined); }, []);
+
+  async function doImport() {
+    setMessage("");
+    setError("");
+    let records: unknown;
+    try {
+      records = JSON.parse(raw);
+    } catch {
+      setError("记录必须是 JSON 数组，如 [{\"txn_id\":\"T1\",\"order_no\":\"O1\",\"amount\":100,\"status\":\"success\"}]");
+      return;
+    }
+    try {
+      setLoading(true);
+      const result = await adminMallApi.reconcileImport(channel, records as Data[]);
+      setMessage(`导入 ${result.imported} 条：匹配 ${result.matched} · 新建差异 ${result.diffs_created} · 跳过 ${result.skipped}`);
+      await loadDiffs();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "导入失败");
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  async function resolve(row: Data, action: "resolve" | "ignore") {
+    try {
+      await adminMallApi.reconcileResolve(Number(row.id), action, action === "resolve" ? "人工核对一致" : "确认无需处理");
+      setMessage(`差异单 ${row.id} 已${action === "resolve" ? "核销" : "忽略"}`);
+      await loadDiffs();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "操作失败");
+    }
+  }
+
+  return (
+    <Card title="支付对账（W3-5）">
+      <Feedback error={error} message={message} />
+      <div style={{ display: "flex", gap: 8, marginBottom: 10, alignItems: "center" }}>
+        <Input value={channel} onChange={(e) => setChannel(e.target.value)} style={{ width: 140 }} aria-label="对账渠道" />
+        <Button disabled={loading || !raw.trim()} onClick={() => void doImport()}>导入对账记录</Button>
+      </div>
+      <Textarea value={raw} onChange={(e) => setRaw(e.target.value)} placeholder='[{"txn_id":"T1","order_no":"O1","amount":100,"status":"success"}]' style={{ minHeight: 90 }} aria-label="对账记录 JSON" />
+      <h3 style={{ margin: "12px 0 6px", fontSize: 14 }}>待处理差异（{diffs.length}）</h3>
+      {!diffs.length && <p className="app-small app-muted">暂无待处理差异单。</p>}
+      {!!diffs.length && (
+        <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+          {diffs.slice(0, 20).map((row) => (
+            <div key={String(row.id)} style={{ border: "1px solid #e2e8f0", borderRadius: 8, padding: "8px 10px" }}>
+              <div className="app-small">
+                <Badge tone={row.diff_type === "missing_local" ? "red" : "default"}>{String(row.diff_type)}</Badge>
+                <span className="app-muted"> · {String(row.channel)} · {String(row.txn_id)} · {String(row.detail)}{row.created_at ? ` · ${formatTime(row.created_at)}` : ""}</span>
+              </div>
+              <div className="app-actions" style={{ marginTop: 6 }}>
+                <Button variant="secondary" onClick={() => void resolve(row, "resolve")}>核销</Button>
+                <Button variant="secondary" onClick={() => void resolve(row, "ignore")}>忽略</Button>
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
+    </Card>
+  );
+}
+
+function RefundAutoPanel() {
+  const [enabled, setEnabled] = useState(false);
+  const [maxAmount, setMaxAmount] = useState("50");
+  const [message, setMessage] = useState("");
+  const [error, setError] = useState("");
+  const [loaded, setLoaded] = useState(false);
+
+  useEffect(() => {
+    adminMallApi.refundAutoRule().then((rule) => {
+      setEnabled(Boolean(rule.enabled));
+      setMaxAmount(String(rule.max_amount));
+      setLoaded(true);
+    }).catch(() => setLoaded(true));
+  }, []);
+
+  async function save() {
+    setMessage("");
+    setError("");
+    try {
+      const rule = await adminMallApi.saveRefundAutoRule({ enabled, max_amount: Number(maxAmount) || 0 });
+      setMessage(`已保存：${rule.enabled ? "开启" : "关闭"} · 阈值 ¥${rule.max_amount}`);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "保存失败");
+    }
+  }
+
+  return (
+    <Card title="退款自动审批规则（W3-6）">
+      <Feedback error={error} message={message} />
+      {!loaded && <Spinner />}
+      {loaded && (
+        <div style={{ display: "flex", flexDirection: "column", gap: 10, maxWidth: 420 }}>
+          <Field label="自动审批开关">
+            <label style={{ display: "flex", alignItems: "center", gap: 8 }}>
+              <input type="checkbox" checked={enabled} onChange={(e) => setEnabled(e.target.checked)} aria-label="自动审批开关" />
+              <span className="app-small">{enabled ? "已开启：满足条件的售后单自动审批并执行" : "已关闭：全部售后单走人工审核"}</span>
+            </label>
+          </Field>
+          <Field label="金额阈值（元，仅退款、已支付订单生效）">
+            <Input value={maxAmount} onChange={(e) => setMaxAmount(e.target.value)} aria-label="金额阈值" />
+          </Field>
+          <div><Button onClick={() => void save()}>保存规则</Button></div>
+        </div>
+      )}
+    </Card>
   );
 }
