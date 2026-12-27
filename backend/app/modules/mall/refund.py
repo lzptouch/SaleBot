@@ -26,6 +26,57 @@ from app.shared.db import SessionLocal, gen_id, utcnow
 from app.shared.errors import DomainError
 from app.shared.serialization import model_dict
 
+AUTO_RULE_KEY = "mall_refund_auto"
+DEFAULT_AUTO_RULE: dict[str, Any] = {"enabled": False, "max_amount": 50.0}
+
+
+async def get_auto_rule() -> dict[str, Any]:
+    """W3-6 退款自动审批规则（SystemConfig 存储，默认关闭）。"""
+    import json as _json
+
+    from app.bootstrap.models import SystemConfig
+
+    rule = dict(DEFAULT_AUTO_RULE)
+    async with SessionLocal() as db:
+        row = await db.get(SystemConfig, AUTO_RULE_KEY)
+    if row and row.config_value:
+        try:
+            stored = _json.loads(row.config_value)
+            if isinstance(stored, dict):
+                rule["enabled"] = bool(stored.get("enabled", False))
+                rule["max_amount"] = float(stored.get("max_amount", 50.0))
+        except (ValueError, TypeError):
+            import logging
+
+            logging.getLogger("mall.refund").warning("auto rule config parse failed, fallback default")
+    rule["max_amount"] = max(0.0, min(10000.0, rule["max_amount"]))
+    return rule
+
+
+async def save_auto_rule(payload: dict[str, Any], actor_id: str) -> dict[str, Any]:
+    import json as _json
+
+    from app.bootstrap.models import SystemConfig
+
+    rule = {"enabled": bool(payload.get("enabled", False)), "max_amount": max(0.0, min(10000.0, float(payload.get("max_amount", 50.0))))}
+    async with SessionLocal() as db:
+        async with db.begin():
+            row = await db.get(SystemConfig, AUTO_RULE_KEY)
+            if row is None:
+                row = SystemConfig(config_key=AUTO_RULE_KEY, config_value="", category="mall", description="退款自动审批规则（小额仅退款）")
+                db.add(row)
+            row.config_value = _json.dumps(rule, ensure_ascii=False)
+            await db.flush()
+    from app.platform.audit.service import audit
+
+    await audit(actor_id, "admin", "mall.refund_auto_rule.update", "system_config", AUTO_RULE_KEY, after=rule)
+    return rule
+
+
+async def _get_order(order_id: str) -> Order | None:
+    async with SessionLocal() as db:
+        return await db.get(Order, order_id)
+
 REFUND_TYPES = {"refund_only", "return_refund"}
 # 售后单子状态机
 TRANSITIONS: dict[str, set[str]] = {
@@ -94,7 +145,25 @@ async def create_request(account_id: str, order_id: str, payload: dict[str, Any]
             )
             db.add(request)
             await db.flush()
-            return model_dict(request)
+            result = model_dict(request)
+    # W3-6 退款自动化：满足规则的小额仅退款自动审批（不阻塞主链路，失败仅记录）
+    try:
+        rule = await get_auto_rule()
+        if rule.get("enabled") and request.type == "refund_only" and money(request.amount) <= money(rule.get("max_amount", 0)):
+            order = await _get_order(request.order_id)
+            if order is not None and order.status == states.ORDER_PAID:
+                approved = await review_request(request.id, "approve", "auto_approve:金额在自动审批阈值内")
+                from app.platform.audit.service import audit
+                from app.shared import outbox
+
+                result = approved
+                await audit("system", "system", "mall.refund_auto_approve", "mall_refund_request", request.id, after={"amount": str(request.amount), "order_no": order.order_no})
+                await outbox.publish_safe("mall.refund_auto_approved", {"refund_no": request.refund_no, "amount": str(request.amount)}, dedup_key=f"refund-auto:{request.id}")
+    except Exception as exc:  # noqa: BLE001 - 自动审批失败不回滚用户申请
+        import logging
+
+        logging.getLogger("mall.refund").warning("auto approve failed refund=%s: %s", request.id, exc)
+    return result
 
 
 async def cancel_request(account_id: str, request_id: str) -> dict[str, Any]:

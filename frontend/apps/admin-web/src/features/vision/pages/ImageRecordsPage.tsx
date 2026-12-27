@@ -73,6 +73,55 @@ export function ImageRecordsPage() {
       <Field label="结构化分析结果 trade_result（JSON）"><Textarea value={tradeJson} onChange={(e) => setTradeJson(e.target.value)} /></Field>
       <div className="toolbar"><Button disabled={action.busy} onClick={() => void save()}>保存修改</Button><Button variant="secondary" disabled={action.busy} onClick={() => void replay(selected)}>按原图重跑</Button><Button variant="danger" disabled={action.busy} onClick={() => void remove(selected)}>删除记录</Button></div>
     </Card>}
+    <AnnotationFeedbackCard />
   </Page>;
 }
 
+
+
+function AnnotationFeedbackCard() {
+  const annotations = useResource<Data>("/admin/images/annotations");
+  const action = useAction();
+  const items = (annotations.data?.items ?? []) as Data[];
+  const [converted, setConverted] = useState<string[]>([]);
+
+  async function toEval(row: Data) {
+    const key = String(row.annotation_id);
+    const result = await action.run(
+      () => api.post<Data>(`/admin/images/annotations/${encodeURIComponent(key)}/to-eval`, {}),
+      "已转评测采样（待复核）",
+    );
+    if (result) {
+      setConverted((prev) => [...prev, key]);
+      await annotations.reload();
+    }
+  }
+
+  return (
+    <Card
+      title="标注回流（W4-6）"
+      actions={<Button variant="secondary" onClick={() => void annotations.reload()}>刷新</Button>}
+    >
+      <Feedback error={action.error} message={action.message} />
+      <LoadingError loading={annotations.loading} error={annotations.error} />
+      {!annotations.loading && !annotations.error && !items.length && <p className="app-small app-muted">暂无人工标注；在导出 JSONL 前可先在此将标注转为评测采样。</p>}
+      {!annotations.loading && !annotations.error && !!items.length && (
+        <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+          {items.slice(0, 10).map((row) => (
+            <div key={String(row.annotation_id)} style={{ border: "1px solid #e2e8f0", borderRadius: 8, padding: "8px 10px" }}>
+              <div className="app-small app-muted">{String(row.annotation_id)} · {String(row.image_id).slice(0, 14)}…</div>
+              <div className="app-small">修正字段：{Object.entries((row.corrections ?? {}) as Record<string, unknown>).map(([k, v]) => `${k}=${String(v)}`).join("；")}</div>
+              <div className="app-actions" style={{ marginTop: 6 }}>
+                {converted.includes(String(row.annotation_id)) ? (
+                  <span className="app-small" style={{ color: "#15803d" }}>✓ 已入评测采样（待复核）</span>
+                ) : (
+                  <Button variant="secondary" disabled={action.busy} onClick={() => void toEval(row)}>转评测采样</Button>
+                )}
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
+    </Card>
+  );
+}

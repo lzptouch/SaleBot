@@ -319,8 +319,9 @@ async def refund_order(
 
 
 @router.get("/stats")
-async def stats(account: Account = Depends(require_permission("mall:stats.read"))):
-    return ok(await service.mall_stats())
+async def stats(category_id: str = "", account: Account = Depends(require_permission("mall:stats.read"))):
+    """交易看板；category_id 非空时按类目切片（W3-7）。"""
+    return ok(await service.mall_stats(category_id=category_id))
 
 
 @router.post("/messages/hot-products/run")
@@ -615,3 +616,43 @@ async def marketing_events(
         for row in rows
     ]
     return ok({"events": events[:limit], "total": len(events)})
+
+
+@router.post("/reconcile/import")
+async def reconcile_import(payload: dict[str, Any], account: Account = Depends(require_permission("mall:order.manage"))):
+    """W3-5：导入三方对账记录并生成差异单。"""
+    from app.modules.mall import reconcile
+
+    result = await reconcile.import_records(str(payload.get("channel") or ""), payload.get("records") or [], account.id)
+    await audit(account.id, account.primary_role, "mall.reconcile.import", "mall_reconcile", result["channel"], after=result)
+    return ok(result)
+
+
+@router.get("/reconcile/diffs")
+async def reconcile_diffs(status: str = "", account: Account = Depends(require_permission("mall:order.manage"))):
+    from app.modules.mall import reconcile
+
+    return ok(await reconcile.list_diffs(status))
+
+
+@router.post("/reconcile/diffs/{diff_id}/resolve")
+async def reconcile_resolve(diff_id: int, payload: dict[str, Any], account: Account = Depends(require_permission("mall:order.manage"))):
+    from app.modules.mall import reconcile
+
+    result = await reconcile.resolve_diff(diff_id, str(payload.get("action") or ""), str(payload.get("note") or ""), account.id)
+    await audit(account.id, account.primary_role, f"mall.reconcile.{result['status']}", "mall_reconcile_diff", str(diff_id), after=result)
+    return ok(result)
+
+
+@router.get("/refund-auto-rule")
+async def refund_auto_rule_get(account: Account = Depends(require_permission("mall:order.manage"))):
+    from app.modules.mall import refund
+
+    return ok(await refund.get_auto_rule())
+
+
+@router.put("/refund-auto-rule")
+async def refund_auto_rule_put(payload: dict[str, Any], account: Account = Depends(require_permission("mall:order.manage"))):
+    from app.modules.mall import refund
+
+    return ok(await refund.save_auto_rule(payload, account.id))

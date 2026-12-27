@@ -432,6 +432,15 @@ class Runner:
         await self.call(admin, "GET", "/admin/service/efficiency?days=7", route="/admin/service/efficiency")
         phase_graph_state = await self.call(admin, "GET", "/admin/sales/phase-graph")
         await self.call(admin, "PUT", "/admin/sales/phase-graph", body={"graph": phase_graph_state["builtin"]})
+        await self.call(admin, "GET", "/admin/mall/refund-auto-rule")
+        await self.call(admin, "PUT", "/admin/mall/refund-auto-rule", body={"enabled": False, "max_amount": 50})
+        await self.call(admin, "POST", "/admin/mall/reconcile/import", body={"channel": "sandbox", "records": [{"txn_id": f"smoke-recon-{RUN_ID}", "order_no": "SMOKE-NONE", "amount": 1, "status": "success"}]})
+        diffs = await self.call(admin, "GET", "/admin/mall/reconcile/diffs", route="/admin/mall/reconcile/diffs")
+        if diffs.get("items"):
+            diff_id = diffs["items"][0]["id"]
+            await self.call(admin, "POST", f"/admin/mall/reconcile/diffs/{diff_id}/resolve", route="/admin/mall/reconcile/diffs/{diff_id}/resolve", body={"action": "ignore", "note": "smoke"}, expected={200, 409})
+        await self.call(admin, "GET", "/admin/mall/stats?category_id=none", route="/admin/mall/stats")
+        await self.call(admin, "GET", "/admin/images/annotations", route="/admin/images/annotations")
         await self.call(admin, "GET", "/admin/mall/marketing/events")
         await self.call(admin, "POST", "/admin/images/annotations", body={"image_id": "smoke_probe_image", "corrections": {"order_no": "SMOKE123"}})
         await self.call(admin, "GET", "/admin/images/quality", route="/admin/images/quality")

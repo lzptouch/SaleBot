@@ -39,9 +39,9 @@
 
 | # | 任务 | 说明 |
 | --- | --- | --- |
-| W3-5 | 支付对账增强 | 对账文件导入端点（沙箱通道模拟文件）：三方流水 vs 本地流水差异单生成 + 人工核销入口 |
-| W3-6 | 退款自动化规则 | 满足条件（金额上限 + 未发货）的退款自动审批，超限仍走人工；全程审计留痕 |
-| W3-7 | 运营看板切片 | GMV/漏斗按渠道与商品类目切片（渠道字段需先在建单入口埋点） |
+| W3-5 | ~~支付对账~~ ✅ | 已实施：`mall/reconcile.py`——三方记录导入核对（txn_id 优先、order_no 回退；missing_local/amount_mismatch/status_mismatch 三型差异、金额容差 0.01、渠道+txn 去重）；差异单 resolve/ignore 核销全程审计；迁移 w3_reconcile_diff；运营页「对账中心」页签；浏览器 e2e（23-mall-p1.spec，含截图走查）通过 |
+| W3-6 | ~~退款自动化~~ ✅ | 已实施：SystemConfig `mall_refund_auto` 规则（开关+金额阈值）；create_request 后对「仅退款+已支付+金额≤阈值」自动审批并执行（终态 refunded），失败仅记录不回滚申请；审计+outbox 事件；GET/PUT /admin/mall/refund-auto-rule；运营页「退款自动化」页签；pytest+浏览器 e2e 通过 |
+| W3-7 | ~~运营看板切片~~ ✅ | 已实施：`mall_stats(category_id=)` 类目切片（category_id/category 双键匹配，明细级成交额与订单数聚合）；看板页类目选择器+切片标注（趋势/漏斗保持全局口径并明示）；浏览器 e2e（截图走查）通过 |
 
 ### P2（明确不做）
 
