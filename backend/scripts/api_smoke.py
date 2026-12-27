@@ -432,6 +432,7 @@ class Runner:
         await self.call(admin, "PUT", "/admin/sales/phase-graph", body={"graph": phase_graph_state["builtin"]})
         await self.call(admin, "GET", "/admin/mall/marketing/events")
         await self.call(admin, "POST", "/admin/images/annotations", body={"image_id": "smoke_probe_image", "corrections": {"order_no": "SMOKE123"}})
+        await self.call(admin, "GET", "/admin/images/quality", route="/admin/images/quality")
         await self.call(admin, "GET", "/admin/images/annotations/export", expected={200})
         await self.call(admin, "GET", "/admin/sales/pipeline")
         await self.call(admin, "GET", "/admin/sales/funnel", route="/admin/sales/funnel")

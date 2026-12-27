@@ -306,3 +306,11 @@ async def export_annotations(
     rows = await repository.export_annotations(limit=limit)
     body = "\n".join(_json.dumps(row, ensure_ascii=False, default=str) for row in rows)
     return PlainTextResponse(body + ("\n" if body else ""), media_type="application/x-ndjson")
+
+
+@router.get("/quality")
+async def image_quality(days: int = 30, account: Account = Depends(require_permission("image:read"))):
+    """解析质量看板（W4-5）：低置信率 / 字段缺失率 / 按场景切片。"""
+    from app.modules.vision.quality import build_quality
+
+    return ok(await build_quality(days))
