@@ -94,4 +94,6 @@ async def meta():
 
 
 if __name__ == "__main__":
+    if settings.salebot_role == "worker":
+        raise SystemExit("SALEBOT_ROLE=worker 请使用 `python -m app.worker` 启动（不注册 HTTP 路由，只消费任务）")
     uvicorn.run("app.main:app", host="0.0.0.0", port=settings.app_port, reload=False)

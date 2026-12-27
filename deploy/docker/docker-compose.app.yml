@@ -29,6 +29,32 @@ services:
       retries: 12
     restart: unless-stopped
 
+  # W7-7 worker 进程：同镜像不注册 HTTP，只消费任务（stream 模式消费 / inprocess 独立轮询）
+  worker:
+    build:
+      context: ../../backend
+      dockerfile: Dockerfile
+    container_name: salebot-worker
+    env_file:
+      - ../../backend/.env
+    environment:
+      SALEBOT_ROLE: worker
+      SALEBOT_EXECUTOR: stream
+      MYSQL_HOST: host.docker.internal
+      MYSQL_PORT: "13307"
+      REDIS_HOST: host.docker.internal
+      REDIS_PORT: "16380"
+      MONGO_URI: mongodb://host.docker.internal:17018
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    command: ["python", "-m", "app.worker"]
+    depends_on:
+      backend:
+        condition: service_started
+    restart: unless-stopped
+    deploy:
+      replicas: 1
+
   user-web:
     build:
       context: ../../frontend

@@ -1104,3 +1104,118 @@ async def test_copilot_permission_guard(copilot_session, monkeypatch):
     with pytest.raises(DomainError) as exc:
         await copilot.generate_suggestion(copilot_session, "agent_other")
     assert exc.value.status == 403
+
+
+# ---------- W7-8 StreamExecutor（Redis Stream 生产/消费） ----------
+
+
+@pytest.mark.asyncio
+async def test_stream_executor_publish_consume_ack():
+    from app.bootstrap.jobs import register_default_jobs
+    from app.shared import executor, scheduler
+    from app.shared.redis_client import redis_client
+
+    await redis_client.delete(executor.STREAM_KEY)
+    calls: list[str] = []
+
+    async def job_a():
+        calls.append("a")
+        return 1
+
+    scheduler.clear_jobs()
+    scheduler.register_job("ut_stream_a", job_a)
+    try:
+        producer = executor.StreamExecutor(scheduler.snapshot_jobs, 30, mode="producer", consumer="ut-producer")
+        published = await producer.publish_once()
+        assert published == 1
+
+        consumer = executor.StreamExecutor(scheduler.snapshot_jobs, 30, mode="consumer", consumer="ut-consumer")
+        handled = await consumer.consume_once(batch_size=50)
+        assert handled == 1 and calls == ["a"]
+        # ACK 后无悬挂，再消费应为 0
+        assert await consumer.consume_once(batch_size=50) == 0
+        pending = await redis_client.xpending(executor.STREAM_KEY, executor.CONSUMER_GROUP)
+        assert int(pending["pending"]) == 0
+    finally:
+        await redis_client.delete(executor.STREAM_KEY)
+        scheduler.clear_jobs()
+        register_default_jobs()
+
+
+@pytest.mark.asyncio
+async def test_stream_executor_reclaims_stale_pending(monkeypatch):
+    from app.bootstrap.jobs import register_default_jobs
+    from app.shared import executor, scheduler
+    from app.shared.redis_client import redis_client
+
+    await redis_client.delete(executor.STREAM_KEY)
+    calls: list[str] = []
+
+    async def job_b():
+        calls.append("b")
+        return 1
+
+    scheduler.clear_jobs()
+    scheduler.register_job("ut_stream_b", job_b)
+    monkeypatch.setattr(executor, "RECLAIM_MIN_IDLE_MS", 0)
+    try:
+        # 另一消费者认领后不 ACK（模拟崩溃悬挂）
+        await redis_client.xadd(executor.STREAM_KEY, {"job": "ut_stream_b"})
+        await redis_client.xgroup_create(executor.STREAM_KEY, executor.CONSUMER_GROUP, id="0", mkstream=True)
+        await redis_client.xreadgroup(executor.CONSUMER_GROUP, "crashed", {executor.STREAM_KEY: ">"}, count=1, block=1)
+
+        consumer = executor.StreamExecutor(scheduler.snapshot_jobs, 30, mode="consumer", consumer="ut-reclaimer")
+        handled = await consumer.consume_once(batch_size=50)
+        assert handled == 1 and calls == ["b"]
+        pending = await redis_client.xpending(executor.STREAM_KEY, executor.CONSUMER_GROUP)
+        assert int(pending["pending"]) == 0
+    finally:
+        await redis_client.delete(executor.STREAM_KEY)
+        scheduler.clear_jobs()
+        register_default_jobs()
+
+
+def test_create_executor_factory_modes(monkeypatch):
+    from types import SimpleNamespace
+
+    from app.shared import executor
+
+    jobs = lambda: []  # noqa: E731
+
+    monkeypatch.setattr("app.shared.config.settings", SimpleNamespace(executor_backend="inprocess", salebot_role="all"))
+    assert isinstance(executor.create_executor(jobs, 30), executor.InProcessExecutor)
+
+    monkeypatch.setattr("app.shared.config.settings", SimpleNamespace(executor_backend="stream", salebot_role="api"))
+    produced = executor.create_executor(jobs, 30)
+    assert isinstance(produced, executor.StreamExecutor) and produced._mode == "producer"
+
+    monkeypatch.setattr("app.shared.config.settings", SimpleNamespace(executor_backend="stream", salebot_role="worker"))
+    consumed = executor.create_executor(jobs, 30)
+    assert isinstance(consumed, executor.StreamExecutor) and consumed._mode == "consumer"
+
+
+@pytest.mark.asyncio
+async def test_user_message_kind_accepts_long_marketing_kinds():
+    """回归：user_message.kind 容纳 17 字符营销 kind（repurchase_remind）。"""
+    from sqlalchemy import delete as sql_delete
+    from sqlalchemy import select as sql_select
+
+    from app.bootstrap.models import UserMessage
+    from app.modules.mall import notify
+    from app.shared.db import SessionLocal
+
+    account_id = f"acc_kind_ut_{time.time_ns()}"
+    delivered = await notify.push_user_message(
+        account_id,
+        category="promotion",
+        kind="repurchase_remind",
+        title="回归测试",
+        content="kind 长度回归",
+        dedup_key=f"kind-ut-{time.time_ns()}",
+    )
+    assert delivered is not None
+    async with SessionLocal() as db:
+        row_id = await db.scalar(sql_select(UserMessage.id).where(UserMessage.account_id == account_id))
+        assert row_id
+        await db.execute(sql_delete(UserMessage).where(UserMessage.account_id == account_id))
+        await db.commit()

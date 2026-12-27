@@ -78,7 +78,7 @@ class UserMessage(Base, TimestampMixin):
     __tablename__ = "user_message"
     id: Mapped[str] = mapped_column(String(64), primary_key=True, default=lambda: gen_id("umsg"))
     account_id: Mapped[str] = mapped_column(String(64), index=True)
-    kind: Mapped[str] = mapped_column(String(16), default="hot_product", index=True)
+    kind: Mapped[str] = mapped_column(String(32), default="hot_product", index=True)
     title: Mapped[str] = mapped_column(String(128), default="")
     content: Mapped[str] = mapped_column(Text, default="")
     payload: Mapped[dict | None] = mapped_column(JSON)

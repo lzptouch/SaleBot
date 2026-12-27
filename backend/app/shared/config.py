@@ -197,6 +197,9 @@ class Settings:
     service_quality_first_response_sla_seconds: int = field(default_factory=lambda: _int("SERVICE_QUALITY_FIRST_RESPONSE_SLA_SECONDS", 120))
     # W3-1 营销自动化兜底扫描：false（默认）走事件驱动 outbox；true 恢复轮询扫描
     mall_marketing_fallback_scan: bool = field(default_factory=lambda: _bool("MALL_MARKETING_FALLBACK_SCAN", False))
+    # W7-7/W7-8 部署角色与执行器：role=all|api|worker；executor=inprocess|stream
+    salebot_role: str = field(default_factory=lambda: os.getenv("SALEBOT_ROLE", "all"))
+    executor_backend: str = field(default_factory=lambda: os.getenv("SALEBOT_EXECUTOR", "inprocess"))
     rag_failure_handoff_threshold: int = field(default_factory=lambda: _int("RAG_FAILURE_HANDOFF_THRESHOLD", 2))
     prompt_isolation_enabled: bool = field(default_factory=lambda: _bool("PROMPT_ISOLATION_ENABLED", True))
     injection_tag_enabled: bool = field(default_factory=lambda: _bool("INJECTION_TAG_ENABLED", True))
