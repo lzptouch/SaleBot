@@ -205,3 +205,26 @@ async def get_suggestion(session_id: str, account: Account = Depends(require_per
     from app.modules.service import copilot
 
     return ok(await copilot.get_suggestion(session_id))
+
+
+@router.post("/sessions/{session_id}/ticket-draft")
+async def session_ticket_draft(session_id: str, account: Account = Depends(require_permission("ticket:create"))):
+    """W2-6：基于会话摘要生成工单草稿（坐席确认后可提交创建）。"""
+    from app.modules.service import quality
+
+    draft = await quality.generate_ticket_draft(session_id)
+    if draft is None:
+        raise DomainError("NOT_FOUND", "会话不存在或无消息可摘要", 404)
+    return ok(draft)
+
+
+@router.post("/tickets")
+async def create_ticket(payload: dict[str, Any], account: Account = Depends(require_permission("ticket:create"))):
+    """W2-6：坐席端创建工单（草稿预填后提交）。"""
+    from app.platform.operations import service as operations
+
+    ticket = await operations.create_ticket(account, payload)
+    from app.platform.audit.service import audit
+
+    await audit(account.id, account.primary_role, "ticket.create", "ticket", ticket.id, after={"title": ticket.title})
+    return ok({"id": ticket.id, "title": ticket.title, "status": ticket.status})

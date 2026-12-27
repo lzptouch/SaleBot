@@ -38,7 +38,7 @@ ROLE_PERMISSIONS: dict[str, set[str]] = {
         "account:self.read", "account:self.write", "service:queue.read",
         "service:session.read.assigned", "service:session.write", "service:session.accept",
         "service:session.transfer", "service:session.close", "sales:thread.read.assigned",
-        "sales:handoff.read", "sales:handoff.write", "ticket:read", "ticket:update",
+        "sales:handoff.read", "sales:handoff.write", "ticket:read", "ticket:update", "ticket:create",
         "csat:read", "product:read", "notice:read",
         "mall:product.read", "mall:order.read.all",
     },

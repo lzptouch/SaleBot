@@ -43,7 +43,7 @@
 | # | 任务 | 说明 |
 | --- | --- | --- |
 | W2-5 | ~~坐席 Copilot 建议~~ ✅ | 已实施：`modules/service/copilot.py`——POST 触发（新鲜建议 2 分钟内幂等复用）、GET 轮询 generating/ok/error、Redis TTL 5 分钟、LLM 不可用落 error 状态不阻塞主链路、归属坐席权限校验；prompt `service/copilot@v1`；端点 `/agent/sessions/{id}/suggest`；浏览器 e2e（17-copilot.spec）全链路通过 |
-| W2-6 | 自动摘要填单 | 会话结束触发摘要生成，预填工单描述（坐席可改） |
+| W2-6 | ~~自动摘要填单~~ ✅ | 已实施：`quality.generate_ticket_draft`——摘要（复用幂等 generate_summary）组装工单草稿（标题+摘要+情绪+待办）落 `session.meta.ticket_draft`；坐席端「生成工单草稿」→ 可编辑 → POST /agent/tickets 创建（agent 角色补 ticket:create 权限）；浏览器 e2e（17 号 spec W2-6 用例，含截图）通过 |
 | W2-7 | ~~Pre-chat 表单~~ ✅ | 已实施：widget.js 首次打开渲染选填表单（称呼/联系方式/咨询主题，`data-prechat="off"` 可关），会话建立后 localStorage 记忆不重复填；资料落 `service_sessions.session_meta`（迁移 w2_session_meta，合并语义），坐席端收件箱展示「访客资料」条；浏览器 e2e（18-prechat-widget.spec）通过 |
 | W2-8 | ~~问题聚类 Top-N~~ ✅ | 已实施：`modules/service/clusters.py`——意图字段优先、为空回退确定性关键词规则分桶（退款退货/发货物流/商品咨询/支付问题/投诉建议/账号问题/其他，不依赖 LLM 可用性）；窗口内 closed 会话聚合计数/占比/平均解决时长/CSAT；`GET /admin/service/problem-clusters`；监控页聚类条形卡片（含意图/规则口径标注）；浏览器 e2e（22-problem-clusters.spec）通过 |
 

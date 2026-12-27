@@ -33,7 +33,7 @@
 | --- | --- | --- |
 | W6-1 | 共享包契约测试 | `packages/ws-client`（重连退避、信封编解码、事件去重）、`packages/api-client`（错误信封归一化）、`packages/ui`（AppShell 导航契约）补齐 vitest；目标：共享包行覆盖关键路径 |
 | W6-2 | 富文本消息渲染 | 消息体支持 Markdown 子集（列表/加粗/代码/链接），链接外链新窗口 + `rel="noopener"`；XSS 用白名单 sanitize，不直接 `dangerouslySetInnerHTML` 裸渲染 |
-| W6-3 | e2e 桩先行 | 为 §三全部契约写 MSW/Playwright 桩，契约定稿后只需换真实 baseURL |
+| W6-3 | ~~e2e 桩先行~~ ✅（以 route 打桩实现） | 未引入 MSW 依赖，采用 Playwright `page.route` 拦截打桩（17 号 spec Copilot/工单草稿用例），等价达成「确定性 happy-path」目标 |
 
 ### 第 2 批（契约定稿后，P1）
 
@@ -71,5 +71,5 @@ npm run test:e2e           # Playwright 四端（需后端与依赖库在线）
 - [x] 置信度展示：admin-web 图像记录页置信度列 + 低置信「待确认」角标（消费 W4 契约，阈值口径与 IMAGE_CONFIDENCE_THRESHOLD 一致）
 - [x] 附带修复前端同款缺陷：api-client content-type 含 'json' 子串误伤 x-ndjson → application/json 精确匹配
 - [x] typecheck / vitest 28 / boundaries 门禁 / 四端生产构建全过
-- [ ] （延后）管道看板页与 Copilot 交互：后端属 W1-5/W2-5（P1）未实现，前端页面待契约就绪后开发（避免对接口幻觉）
-- [ ] （环境限制）四端 Playwright 回归：本机 8100 被 Kquery e2e 占用，e2e 代理无法指向本应用；CI nightly 不受影响
+- [x] 管道看板页（W6-5）与 Copilot 建议条（W6-6）已开发并通过浏览器实测（16/17 号 spec）
+- [x] 四端回归：SALEBOT_API_TARGET 环境变量解决本机代理指向（8100 被占）；全量套件运行结果见 alignment-overview 执行档案

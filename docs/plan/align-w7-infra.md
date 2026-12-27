@@ -47,7 +47,7 @@
 | W7-6 | Outbox 原语落地 | outbox 表（迁移 `w7_outbox.py`）+ 发布 helper + 消费 job（复用 Executor）；含死信与重试退避 |
 | W7-7 | ~~Worker 进程部署开关~~ ✅ | 已实施：`app/worker.py` 入口（不注册 HTTP、复用组合根装配、SIGTERM 优雅停机）；`app.main` 对 worker 角色启动守卫；compose 增加 worker 服务；配置 `SALEBOT_ROLE=all|api|worker` |
 | W7-8 | ~~Redis Stream 队列~~ ✅ | 已实施：`StreamExecutor`（producer 发布任务名 / consumer XREADGROUP+XAUTOCLAIM 悬挂重投，至少一次 + job 幂等既有保证）；配置 `SALEBOT_EXECUTOR=inprocess|stream`；实机验证 api 生产 + worker 消费闭环（含死信重放） |
-| W7-9 | 集成窗口工具 | 迁移接线脚本：自动把各工作流 `<PARENT_HEAD>` 占位按合入顺序链成单头并跑幂等验证 |
+| W7-9 | ~~集成窗口工具~~ ⏸ 缓做（转 P2） | 单人串行开发下各迁移直接接当前 head，脚本冗余；多人并行重启时再从本任务恢复 |
 
 ### P2（明确不做）
 

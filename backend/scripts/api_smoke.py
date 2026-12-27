@@ -237,6 +237,9 @@ class Runner:
         await self.call(owner, "GET", "/agent/inbox")
         await self.call(owner, "GET", f"/agent/tasks/{task_id}", route="/agent/tasks/{task_id}")
         await self.call(owner, "GET", f"/agent/sessions/{session_id}/messages", route="/agent/sessions/{session_id}/messages")
+        ticket_draft = await self.call(owner, "POST", f"/agent/sessions/{session_id}/ticket-draft", route="/agent/sessions/{session_id}/ticket-draft", expected={200, 404})
+        if ticket_draft:
+            await self.call(owner, "POST", "/agent/tickets", body={"domain": "service", "ref_id": session_id, "title": ticket_draft["title"][:40], "content": ticket_draft["content"][:500], "priority": "normal"})
         await self.call(owner, "POST", f"/agent/sessions/{session_id}/suggest", route="/agent/sessions/{session_id}/suggest", body={})
         await self.call(owner, "GET", f"/agent/sessions/{session_id}/suggest", route="/agent/sessions/{session_id}/suggest")
         await self.call(owner, "POST", f"/agent/sessions/{session_id}/messages", route="/agent/sessions/{session_id}/messages", body={"text": "您好，我来核实投诉问题。"})

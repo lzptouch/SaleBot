@@ -175,3 +175,56 @@ async def _guarded_score(session_id: str) -> None:
 
 
 __all__ = ["generate_summary", "fire_and_forget_summary", "score_session", "fire_and_forget_quality_score", "QUALITY_RULES_VERSION"]
+
+
+# ---------- W2-6 自动摘要填单：会话摘要 → 工单草稿 ----------
+
+
+def build_ticket_draft(summary: dict[str, Any], session_id: str) -> dict[str, Any]:
+    """把质检摘要组装为工单草稿（坐席可改后提交）。"""
+    text = str(summary.get("summary") or "").strip()
+    emotion = str(summary.get("emotion") or "").strip()
+    todos = [str(x) for x in (summary.get("todo") or []) if str(x).strip()][:3]
+    title = (text[:40] + ("…" if len(text) > 40 else "")) or "会话跟进工单"
+    content_lines = [f"会话：{session_id}", f"摘要：{text}"]
+    if emotion:
+        content_lines.append(f"情绪：{emotion}")
+    if todos:
+        content_lines.append("待办：" + "；".join(todos))
+    return {"title": title, "content": "\n".join(content_lines)[:2000]}
+
+
+async def generate_ticket_draft(session_id: str) -> dict[str, Any] | None:
+    """基于（必要时先触发）会话摘要生成工单草稿，写入 session.meta.ticket_draft。"""
+    summary = await generate_summary(session_id)
+    if not summary:
+        return None
+    draft = build_ticket_draft(summary, session_id)
+    async with SessionLocal() as db:
+        async with db.begin():
+            session = await db.get(ServiceSession, session_id)
+            if not session:
+                return None
+            meta = dict(session.meta or {})
+            meta["ticket_draft"] = draft
+            session.meta = meta
+            await db.flush()
+    return draft
+
+
+def fire_and_forget_ticket_draft(session_id: str) -> None:
+    """关闭主链路不等待：摘要生成后再落草稿（任务内部先跑摘要，幂等）。"""
+
+    async def _run() -> None:
+        try:
+            await generate_summary(session_id)
+            await generate_ticket_draft(session_id)
+        except Exception as exc:  # noqa: BLE001
+            get_logger("service.quality").warning("ticket draft task failed session=%s: %s", session_id, exc)
+
+    try:
+        import asyncio
+
+        asyncio.ensure_future(_run())
+    except RuntimeError:
+        return

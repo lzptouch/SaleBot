@@ -1608,3 +1608,43 @@ async def test_annotation_converts_to_eval_sample():
             await convert_annotation_to_sample("ann-nonexistent", "admin_ut")
     finally:
         await collection("vision_annotations").delete_many({"annotation_id": doc["annotation_id"]})
+
+
+# ---------- W2-6 自动摘要填单 ----------
+
+
+@pytest.mark.asyncio
+async def test_ticket_draft_from_summary(monkeypatch):
+    from app.modules.service import quality
+
+    session_id = f"sess_draft_{time.time_ns()}"
+    async with quality.SessionLocal() as db:
+        from app.bootstrap.models import ServiceSession
+
+        db.add(ServiceSession(id=session_id, account_id="acc_draft_ut", status="closed"))
+        await db.commit()
+    try:
+        fake_summary = {"summary": "用户咨询退款进度，已安抚并承诺 24 小时内回复", "emotion": "焦虑", "todo": ["跟进退款到账", "回电确认"], "generated_at": "2026-12-27T00:00:00"}
+        monkeypatch.setattr(quality, "generate_summary", lambda _sid: _async_value(fake_summary))
+        draft = await quality.generate_ticket_draft(session_id)
+        assert draft is not None
+        assert "退款进度" in draft["title"]
+        assert "跟进退款到账" in draft["content"] and "焦虑" in draft["content"]
+        # 落库到 meta
+        async with quality.SessionLocal() as db:
+            from app.bootstrap.models import ServiceSession
+
+            loaded = await db.get(ServiceSession, session_id)
+            assert loaded.meta["ticket_draft"]["title"] == draft["title"]
+    finally:
+        async with quality.SessionLocal() as db:
+            from sqlalchemy import delete as sql_delete
+
+            from app.bootstrap.models import ServiceSession
+
+            await db.execute(sql_delete(ServiceSession).where(ServiceSession.id == session_id))
+            await db.commit()
+
+
+async def _async_value(value):
+    return value

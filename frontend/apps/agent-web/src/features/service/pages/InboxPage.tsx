@@ -109,6 +109,9 @@ export default function InboxPage() {
   const [suggestion, setSuggestion] = useState<AnyRecord | null>(null);
   const [suggesting, setSuggesting] = useState(false);
   const [showCitations, setShowCitations] = useState(false);
+  const [ticketDraft, setTicketDraft] = useState<AnyRecord | null>(null);
+  const [ticketDraftEditing, setTicketDraftEditing] = useState<AnyRecord | null>(null);
+  const [ticketMessage, setTicketMessage] = useState("");
 
   async function requestSuggestion() {
     if (!selected || !isServiceSession || !canSend || suggesting) return;
@@ -131,6 +134,37 @@ export default function InboxPage() {
       setSuggestion({ status: "error", message: errorText(err, "建议生成失败") });
     } finally {
       setSuggesting(false);
+    }
+  }
+
+  async function makeTicketDraft() {
+    if (!selected || !isServiceSession) return;
+    setTicketMessage("");
+    try {
+      const draft = await api.post<AnyRecord>(`/agent/sessions/${selected.ref_id}/ticket-draft`, {});
+      setTicketDraft(draft);
+      setTicketDraftEditing({ title: draft.title, content: draft.content });
+    } catch (err) {
+      setTicketMessage(errorText(err, "工单草稿生成失败"));
+    }
+  }
+
+  async function submitTicket() {
+    if (!selected || !ticketDraftEditing) return;
+    setTicketMessage("");
+    try {
+      const created = await api.post<AnyRecord>("/agent/tickets", {
+        domain: "service",
+        ref_id: selected.ref_id,
+        title: ticketDraftEditing.title,
+        content: ticketDraftEditing.content,
+        priority: "normal",
+      });
+      setTicketMessage(`工单已创建：${created.title}`);
+      setTicketDraft(null);
+      setTicketDraftEditing(null);
+    } catch (err) {
+      setTicketMessage(errorText(err, "工单创建失败"));
     }
   }
 
@@ -242,6 +276,18 @@ export default function InboxPage() {
                 </>}
                 {!suggesting && !suggestion && <Button variant="secondary" onClick={() => void requestSuggestion()}>生成智能建议</Button>}
               </div>}
+              {isServiceSession && <>
+                {!ticketDraft && <div style={{ marginBottom: 8 }}><Button variant="secondary" onClick={() => void makeTicketDraft()}>生成工单草稿</Button>{ticketMessage ? <span className="app-small" style={{ marginLeft: 8, color: ticketMessage.startsWith("工单已创建") ? "#15803d" : "#b45309" }}>{ticketMessage}</span> : null}</div>}
+                {ticketDraft && ticketDraftEditing && <div style={{ border: "1px solid #e2e8f0", borderRadius: 8, padding: "8px 10px", marginBottom: 8, background: "#fffbeb" }}>
+                  <div className="app-small" style={{ marginBottom: 4 }}><strong>工单草稿</strong>（AI 摘要生成，可编辑后提交）</div>
+                  <Input value={String(ticketDraftEditing.title ?? "")} onChange={(e) => setTicketDraftEditing({ ...ticketDraftEditing, title: e.target.value })} placeholder="工单标题" style={{ marginBottom: 6 }} aria-label="工单标题" />
+                  <Textarea value={String(ticketDraftEditing.content ?? "")} onChange={(e) => setTicketDraftEditing({ ...ticketDraftEditing, content: e.target.value })} style={{ minHeight: 80 }} aria-label="工单内容" />
+                  <div className="app-actions" style={{ marginTop: 6 }}>
+                    <Button onClick={() => void submitTicket()}>创建工单</Button>
+                    <Button variant="secondary" onClick={() => { setTicketDraft(null); setTicketDraftEditing(null); }}>取消</Button>
+                  </div>
+                </div>}
+              </>}
               <div className="quick-replies">{quickReplies.map((reply) => <button type="button" key={reply} disabled={sending} onClick={() => void sendText(reply)}>{reply}</button>)}</div><form onSubmit={submitMessage}><Textarea value={draft} onChange={(event) => setDraft(event.target.value)} placeholder="输入回复内容，或点击上方快捷回复直接发送" maxLength={2000} /><div className="composer-foot"><span className="app-small app-muted">回复将实时发送给客户</span><Button type="submit" disabled={sending || !draft.trim()}>{sending ? "发送中…" : "发送回复"}</Button></div></form></div> : <div className="message-composer app-muted">{["pending", "queued", "assigned"].includes(selected.status) ? "请先接入任务，再回复客户。" : "该任务已结束，仅供查看。"}</div>}
             {canSend && <div className="app-grid-2">
               <div><Field label="转接给在线客服"><select className="sb-input" value={targetId} onChange={(event) => setTargetId(event.target.value)}><option value="">选择客服</option>{agents.filter((agent) => agent.presence === "online" && agent.id !== account?.id).map((agent) => <option key={agent.id} value={agent.id}>{agent.display_name}（当前 {agent.current_load} 个）</option>)}</select></Field><Button variant="secondary" disabled={!targetId} onClick={() => void transfer()}>确认转接</Button></div>

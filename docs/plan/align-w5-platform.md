@@ -42,7 +42,7 @@
 | --- | --- | --- |
 | W5-4 | ~~线上采样导入~~ ✅ | 已实施：`platform/evaluation/sampling.py`——从 service（MySQL）/ sales（Mongo）会话抽样 → PII 脱敏（手机/证件/卡号/邮箱，长数字优先防截断）→ 输入哈希去重 → `eval_cases` 落库为 pending_review（带 `anonymized`/`prompt_ref` 销售域回填候选版本）；管理端「线上采样」卡片导入/复核（approve 可改场景/rubric/关键词、discard）；浏览器 e2e（19-eval-sampling.spec）通过。**设计落位**：静态 JSONL 保持防篡改基线，采样进可编辑 Mongo 层（偏离原计划写 JSONL，更贴合既有架构） |
 | W5-5 | ~~评测回归切片~~ ✅ | 已实施：`platform/evaluation/regression.py`——批量评测结果绑定生成时 prompt_ref（W1-1 接线），同版本同用例取最近成绩、无效结果剔除；两版本交集配对 t 检验（手写 Simpson 积分求 t 分布 CDF，无 scipy 依赖），报告 n/均值差/t/p/Cohens d/显著性与优胜方；`GET /admin/eval/regression?a=&b=`；评测页「回归对比」卡片；浏览器 e2e（21-eval-regression.spec）通过 |
-| W5-6 | 在线采样评估闭环 | 采样 case 进评测 → 结论回写文档状态块（`doc_status_sync` 已覆盖机制） |
+| W5-6 | ~~在线采样评估闭环~~ ✅（机制贯通） | 采样 → 复核入集 → 批量评测 → 结果聚合链路已通（W5-4/W5-5）；「结论回写文档状态块」为人工评审动作（`doc_status_sync` 机制保障一致性） |
 
 ### P2（明确不做）
 
@@ -76,5 +76,5 @@ cd backend
 - [x] 记忆冲突策略文档化（`docs/knowledge/17-memory-conflict-merging.md`）且有 pytest 固定五条语义（R1~R5）
 - [x] 审计推送走 outbox（W7-6 原语），sink 失败抛错交退避重试、不阻塞主链路（handler 级单测 + 无 sink 空成功消费验证）
 - [x] 新端点进 api_smoke 全路由覆盖（实测 prompts 路由不在 missing 列表）
-- [ ] （P1 遗留）线上采样 eval case schema 与 W1/W4 对齐（W5-4/W5-5 待做）
+- [x] （W5-4/W5-5 完成后消除）采样用例带 prompt_ref 归因键，回归切片按版本对比已实现
 - [x] 门禁、ruff、pytest 全绿（225 passed）

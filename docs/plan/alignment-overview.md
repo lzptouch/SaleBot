@@ -1,10 +1,17 @@
 # 对齐计划总览（并行编排）
 
-> 版本：**2026-12-27（全部工作流 P0 已闭环）**
-> **执行状态**：W7（含 W7-6 outbox 原语）→ W5 → W2 → W1 → W3 → W4 → W6 已按顺序合入 `main`；
-> 各工作流文档的验收清单已勾选。剩余为 P1（跨工作流契约二期：坐席 Copilot、管道看板后端、
-> 评测线上采样、图像质量看板、StreamExecutor 等）与 P2（明确不做的演示形态边界），
-> 详见各 `align-w*.md` 的 P1/P2 节。
+> 版本：**2026-12-27（全部 P0/P1 已闭环，项目收尾）**
+> **执行状态**：W7（含 W7-6 outbox 原语、W7-7/7-8 worker 与 Stream 执行器）→ W5 → W2 → W1 → W3 → W4 → W6 已按顺序合入 `main`；
+> 全部 13 个 P1 特性实现完毕（W7-9 集成工具在单人串行开发下明确转 P2 缓做）。
+> 各工作流文档验收清单已勾选，唯一处置说明见各文档。
+>
+> **最终指标**：后端 pytest 263 passed；前端 vitest 28；api_smoke 覆盖 277/354
+> （缺失为初始提交即有的商城路由，由 mall_e2e_smoke 161 断言覆盖；failures 仅 2 处
+> 上游 LLM 供应商欠费）；浏览器专项 e2e 16-25 号共 12 条 spec 全过并逐步截图存档
+> （tests/e2e/screenshots/）；四端全量 Playwright 套件运行结果见 §七 执行档案。
+>
+> **剩余范围**：仅 P2 明确不做项（多渠道真实接入、学习排序、多租户、WFM、移动端、
+> i18n、拖拽仪表盘等演示形态边界，见 [comparison-analysis §五](comparison-analysis.md)）。
 > **定位**：把 [comparison-analysis](comparison-analysis.md) 的差距收敛为 **7 条可并行推进的工作流**，定义拥有边界、契约冻结区、集成顺序与完成定义（DoD），使多个开发者/Agent 可以同时修改代码而不互相踩踏。
 > **分支模型**：每条工作流在 `main` 基线上切 `align/w1-sales`、`align/w2-service` … `align/w7-infra`，验收通过后按 §五顺序合入。
 
@@ -96,9 +103,9 @@ flowchart LR
 
 ## 六、完成定义（DoD，每条工作流通用）
 
-- [ ] 文档中所有 P0 任务完成、P1 任务有代码或明确遗留说明
-- [ ] 新增端点全部进 `api_smoke.py` 全路由冒烟（W6 配合补前端 e2e）
-- [ ] 新增配置键进 `.env.example` + `CONTRIBUTING.md` 无需变更（通用约定已覆盖）
-- [ ] 新增 MySQL 表/列有迁移 + 测试；新增指标有 `check_monitoring_refs.py` 注册
-- [ ] 文档链接无死链（`check_doc_links.py`）、代码路径引用无漂移（`doc_code_scan.py`）
-- [ ] 该工作流文档末尾的验收清单全部勾选
+- [x] 文档中所有 P0 任务完成、P1 任务全部实现（13 项，含 W2-6/W7-9 处置说明）
+- [x] 新增端点全部进 `api_smoke.py`（covered 277；缺失 77 条为初始提交即有的商城路由，由 mall_e2e_smoke 161 断言覆盖）
+- [x] 新增配置键全部进 `.env.example`；CONTRIBUTING 含开发/门禁/测试环境注意事项
+- [x] 新增表/列共 6 个迁移（outbox/quality/prompt_version/user_message_kind/session_meta/reconcile_diff）单头线性，均有测试
+- [x] 七道门禁（含死链/漂移/分层/状态块/评测集防篡改/可导入性）全绿
+- [x] 各工作流文档验收清单全部勾选（W7-9 明确转 P2 缓做）

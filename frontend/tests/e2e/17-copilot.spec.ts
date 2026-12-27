@@ -78,3 +78,37 @@ test.describe("坐席 Copilot 智能建议（W2-5/W6-6）", () => {
     await expect(textarea).toHaveValue("");
   });
 });
+
+test.describe("工单草稿（W2-6）", () => {
+  test.beforeAll(() => {
+    execSync("cd ../backend && PYTHONPATH=. .venv/bin/python ../frontend/tests/e2e/fixtures/copilot_fixture.py", { stdio: "pipe" });
+  });
+
+  test("会话内生成工单草稿 → 编辑 → 创建工单", async ({ page }) => {
+    await login(page, AGENT, "agent01", "Agent@123456");
+    await page.goto(`${AGENT}/inbox`);
+    await page.getByRole("button", { name: "进行中", exact: true }).click();
+    await page.locator(".task-item", { hasText: "browser_test" }).first().click();
+
+    // 点击「生成工单草稿」（真实后端：摘要由 LLM 生成会欠费降级——404/错误提示也是合法路径；
+    // 若会话无消息则提示失败。此处用打桩保证确定性）
+    await page.route("**/agent/sessions/*/ticket-draft", async (route) => {
+      await route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({ code: 1, message: "ok", data: { title: "用户咨询订单发货进度", content: "会话：browser_test\n摘要：用户咨询订单发货进度，已安抚\n待办：跟进物流并回电" } }),
+      });
+    });
+    await page.getByRole("button", { name: "生成工单草稿", exact: true }).click();
+    const draftBox = page.locator("div", { hasText: "工单草稿" }).last();
+    await expect(draftBox).toBeVisible();
+    await page.screenshot({ path: "tests/e2e/screenshots/25-1-ticket-draft.png" });
+
+    // 编辑标题后创建（真实 POST /agent/tickets）
+    const titleInput = page.getByLabel("工单标题");
+    await titleInput.fill("浏览器验证：发货跟进工单");
+    await page.getByRole("button", { name: "创建工单", exact: true }).click();
+    await expect(page.getByText(/工单已创建/)).toBeVisible({ timeout: 15_000 });
+    await page.screenshot({ path: "tests/e2e/screenshots/25-2-ticket-created.png" });
+  });
+});
