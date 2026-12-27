@@ -40,6 +40,8 @@ class ServiceSession(Base, TimestampMixin):
     close_reason: Mapped[str] = mapped_column(String(255), default="")
     summary: Mapped[dict | None] = mapped_column(JSON)
     quality: Mapped[dict | None] = mapped_column(JSON)
+    # W2-7 会话扩展元数据（如 Widget pre-chat 表单收集的访客资料）
+    meta: Mapped[dict | None] = mapped_column("session_meta", JSON)
     csat_response_id: Mapped[str | None] = mapped_column(String(64))
     ticket_id: Mapped[str | None] = mapped_column(String(64))
 

@@ -216,6 +216,10 @@ export default function InboxPage() {
         <Card title={selected ? `${selected.domain === "sales" ? "销售" : "客服"}会话 · ${selected.id.slice(-8)}` : "会话处理"} actions={selected && <div className="app-actions"><StatusBadge value={selected.status} />{["pending", "queued", "assigned"].includes(selected.status) && <Button onClick={() => void accept()}>接入任务</Button>}</div>}>
           {!selected ? <div className="empty-chat"><div><strong>选择一个任务开始处理</strong>接入后可查看完整消息并回复客户</div></div> : taskLoading ? <Spinner label="正在加载任务…" /> : <>
             <div className="app-small app-muted">业务编号：{selected.ref_id}　客户：{selected.account_id}</div>
+            {(() => {
+              const prechat = (selected.session as AnyRecord | null)?.meta?.prechat as AnyRecord | undefined;
+              return prechat ? <div className="app-small" style={{ background: "#f0f9ff", border: "1px solid #bae6fd", borderRadius: 8, padding: "6px 10px", margin: "6px 0" }}>访客资料（pre-chat）：{prechat.name ?? "匿名"}{prechat.contact ? ` · ${prechat.contact}` : ""}{prechat.topic ? ` · 咨询主题：${prechat.topic}` : ""}</div> : null;
+            })()}
             {messageLoading ? <Spinner label="正在加载消息…" /> : <div className="message-list">{messages.length ? messages.map((message, index) => <MessageItem key={message.id ?? message.msg_id ?? index} message={message} />) : <Empty>暂无会话消息</Empty>}</div>}
             {canSend ? <div className="message-composer">
               {isServiceSession && <div className="copilot-bar" style={{ border: "1px solid #e2e8f0", borderRadius: 8, padding: "8px 10px", marginBottom: 8, background: "#f8fafc" }}>

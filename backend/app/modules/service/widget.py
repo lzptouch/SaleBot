@@ -94,6 +94,30 @@ def verify_channel_token(token: str) -> None:
         raise DomainError("FORBIDDEN", "渠道回调令牌无效", 403)
 
 
+def normalize_prechat_profile(raw: Any) -> dict[str, str]:
+    """W2-7：校验并归一化 pre-chat 表单资料；全空返回 {}，超长截断。"""
+    if not isinstance(raw, dict):
+        return {}
+    profile = {
+        "name": str(raw.get("name") or "").strip()[:64],
+        "contact": str(raw.get("contact") or "").strip()[:64],
+        "topic": str(raw.get("topic") or "").strip()[:128],
+    }
+    return {key: value for key, value in profile.items() if value}
+
+
+async def attach_prechat_profile(session_id: str, profile: dict[str, str]) -> None:
+    """把 pre-chat 资料写入会话 meta（合并而非覆盖，保留其他渠道扩展字段）。"""
+    async with SessionLocal() as db:
+        session = await db.get(ServiceSession, session_id)
+        if not session:
+            return
+        meta = dict(session.meta or {})
+        meta["prechat"] = {**dict(meta.get("prechat") or {}), **profile}
+        session.meta = meta
+        await db.commit()
+
+
 async def send_email_outbound(to_email: str, subject: str, text: str) -> dict[str, Any]:
     """配置 SMTP 时真实发信；未配置时落 channel_outbox 记录便于演示与联调。"""
     if not settings.smtp_host:

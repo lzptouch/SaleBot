@@ -452,7 +452,7 @@ class Runner:
         await self.call(user, "GET", "/user/sales/actions")
         await self.call(user, "POST", f"/user/sales/quotes/{quote['id']}/accept", route="/user/sales/quotes/{quote_id}/accept", body={})
         await self.call(agent1, "GET", "/agent/followups")
-        ws_resp = await self.call(user, "POST", "/widget/sessions", route="/widget/sessions", body={"widget_key": "salebot-demo-widget", "visitor_id": f"smoke_{RUN_ID}"})
+        ws_resp = await self.call(user, "POST", "/widget/sessions", route="/widget/sessions", body={"widget_key": "salebot-demo-widget", "visitor_id": f"smoke_{RUN_ID}", "profile": {"name": "冒烟访客", "contact": "smoke@test.com", "topic": "退货咨询"}})
         await self.call(user, "POST", f"/widget/sessions/{ws_resp['session_id']}/messages", route="/widget/sessions/{session_id}/messages", body={"text": "如何退货"}, headers={"X-Widget-Token": ws_resp["guest_token"]})
         await self.call(user, "GET", f"/widget/sessions/{ws_resp['session_id']}/messages", route="/widget/sessions/{session_id}/messages", headers={"X-Widget-Token": ws_resp["guest_token"]})
         await self.call(user, "POST", "/webhooks/channels/email", route="/webhooks/channels/email", body={"from_email": "smoke@example.com", "subject": "咨询", "text": "如何查询物流"}, headers={"X-Channel-Token": "dev-channel-token"})

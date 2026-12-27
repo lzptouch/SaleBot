@@ -1219,3 +1219,40 @@ async def test_user_message_kind_accepts_long_marketing_kinds():
         assert row_id
         await db.execute(sql_delete(UserMessage).where(UserMessage.account_id == account_id))
         await db.commit()
+
+
+# ---------- W2-7 Widget pre-chat 表单 ----------
+
+
+def test_widget_prechat_profile_normalization():
+    from app.modules.service.widget import normalize_prechat_profile
+
+    assert normalize_prechat_profile(None) == {}
+    assert normalize_prechat_profile("not-a-dict") == {}
+    assert normalize_prechat_profile({"name": "  张三  ", "contact": "", "topic": "订单问题"}) == {"name": "张三", "topic": "订单问题"}
+    assert normalize_prechat_profile({"name": "x" * 100}) == {"name": "x" * 64}
+    assert normalize_prechat_profile({"unknown": "ignored"}) == {}
+
+
+@pytest.mark.asyncio
+async def test_widget_prechat_profile_attached_to_session_meta():
+    from sqlalchemy import delete as sql_delete
+
+    from app.bootstrap.models import ServiceSession
+    from app.modules.service.widget import attach_prechat_profile
+    from app.shared.db import SessionLocal, gen_id
+
+    session = ServiceSession(id=gen_id("sess"), account_id=f"acc_prechat_{time.time_ns()}", channel="widget", status="active")
+    async with SessionLocal() as db:
+        db.add(session)
+        await db.commit()
+    try:
+        await attach_prechat_profile(session.id, {"name": "李四", "topic": "退款"})
+        await attach_prechat_profile(session.id, {"contact": "13800000000"})  # 合并而非覆盖
+        async with SessionLocal() as db:
+            loaded = await db.get(ServiceSession, session.id)
+            assert loaded.meta["prechat"] == {"name": "李四", "topic": "退款", "contact": "13800000000"}
+    finally:
+        async with SessionLocal() as db:
+            await db.execute(sql_delete(ServiceSession).where(ServiceSession.id == session.id))
+            await db.commit()
