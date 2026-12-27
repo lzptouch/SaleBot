@@ -411,6 +411,11 @@ class Runner:
         await self.call(admin, "GET", "/admin/eval/history")
         smoke_case = await self.call(admin, "POST", "/admin/eval/cases", route="/admin/eval/cases", body={"scene": "sales_price", "input": "预算多少合适", "rubric": "先澄清预算与人数", "expected_keywords": ["预算"]})
         await self.call(admin, "PUT", f"/admin/eval/cases/{smoke_case['id']}", route="/admin/eval/cases/{case_id}", body={**smoke_case, "rubric": "先澄清预算与人数，再给方案"})
+        await self.call(admin, "POST", "/admin/eval/samples/import", body={"domain": "sales", "limit": 3})
+        samples = await self.call(admin, "GET", "/admin/eval/samples", route="/admin/eval/samples")
+        if samples.get("items"):
+            sample_id = samples["items"][0]["id"]
+            await self.call(admin, "POST", f"/admin/eval/samples/{sample_id}/review", route="/admin/eval/samples/{case_id}/review", body={"action": "discard"})
         eval_run = await self.call(admin, "POST", "/admin/eval/runs", route="/admin/eval/runs", body={"case_ids": [smoke_case["id"]]})
         await self.call(admin, "GET", f"/admin/eval/runs/{eval_run['run_id']}", route="/admin/eval/runs/{run_id}")
         await self.call(admin, "GET", "/admin/csat/agents/stats", route="/admin/csat/agents/stats")
