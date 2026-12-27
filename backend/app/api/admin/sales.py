@@ -212,3 +212,19 @@ async def sales_phase_graph_save(payload: dict[str, Any], account: Account = Dep
     state = await phase_graph_config.save_graph(payload.get("graph"))
     await audit(account.id, "admin", "sales.phase_graph.update", "system_config", phase_graph_config.CONFIG_KEY, after={"source": state["source"]})
     return ok(state)
+
+
+@router.get("/sales/pipeline")
+async def sales_pipeline(account: Account = Depends(require_permission("sales:thread.read.all"))):
+    """销售管道看板（W1-5）：六阶段计数 + 平均/中位停留时长 + 转化数。"""
+    from app.modules.sales.pipeline import build_pipeline
+
+    return ok(await build_pipeline())
+
+
+@router.get("/sales/funnel")
+async def sales_funnel(prompt_version: str = "", account: Account = Depends(require_permission("sales:thread.read.all"))):
+    """候选漏斗（W1-6）：触达→候选→自动通过→人工通过→已投递，可按 prompt 版本切片。"""
+    from app.modules.sales.pipeline import build_funnel
+
+    return ok(await build_funnel(prompt_version=prompt_version))

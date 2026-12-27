@@ -68,10 +68,12 @@ async def generate_sales_answer(
         speech_examples=speech_examples or "（无）",
         correction_instruction=correction_instruction,
     )
+    from app.shared.context import prompt_ref_var
     from app.shared.prompts import prompt_scope
 
     with prompt_scope("sales/actor"):
         data, usage = await llm_core.get_gateway().chat_json(scene="answer", messages=messages, temperature=0.3, max_tokens=900)
+        prompt_ref = prompt_ref_var.get("")
     answer = _text(data.get("answer"))
     if not answer:
         raise llm_core.LLMFormatError("销售回答为空", retryable=True)
@@ -80,5 +82,6 @@ async def generate_sales_answer(
         "citations": _enrich_citations(data.get("citations"), chunks),
         "risk_level": _risk(data.get("risk_level")),
         "follow_up": _text(data.get("follow_up")),
+        "prompt_ref": prompt_ref,
         "usage": _usage(usage),
     }

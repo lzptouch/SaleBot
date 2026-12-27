@@ -41,8 +41,8 @@
 
 | # | 任务 | 说明 |
 | --- | --- | --- |
-| W1-5 | 管道看板 API | 按 §三契约实现 `/admin/sales/pipeline` 与 `/admin/sales/funnel` |
-| W1-6 | 漏斗按 prompt 版本归因 | 候选与投递记录携带 prompt_version，漏斗可切片 |
+| W1-5 | ~~管道看板 API~~ ✅ | 已实施：`modules/sales/pipeline.py::build_pipeline` + `GET /admin/sales/pipeline`（六阶段计数/平均/中位停留/转化数，口径见模块 docstring） |
+| W1-6 | ~~漏斗按 prompt 版本归因~~ ✅ | 已实施：候选表加 `prompt_version` 列（迁移 w1_sales_prompt_version），生成时经 `prompt_ref_var` 绑定；`GET /admin/sales/funnel?prompt_version=` 四层漏斗 + auto/human 拆解 |
 | W1-7 | 在线采样评估对接 | 与 W5 约定采样格式，把线上会话抽样转为 eval case |
 
 ### P2（明确不做）

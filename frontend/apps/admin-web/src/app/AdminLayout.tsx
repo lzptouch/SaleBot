@@ -34,6 +34,7 @@ export default function AdminLayout() {
       items: [
         { to: "/conversations?domain=sales", label: "销售会话", icon: "chat", permission: "sales:thread.read.all" },
         { to: "/candidates", label: "候选审核", icon: "candidate", permission: "candidate:read", badge: pendingCount || undefined },
+        { to: "/pipeline", label: "管道看板", icon: "eval", permission: "sales:thread.read.all" },
         { to: "/eval", label: "模型评测", icon: "eval", permission: "eval:manage" },
         { to: "/compliance", label: "合规复核", icon: "shield", permission: "compliance:read" },
       ],
