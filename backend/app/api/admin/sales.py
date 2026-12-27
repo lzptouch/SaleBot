@@ -132,6 +132,14 @@ async def eval_run_create(payload: dict[str, Any], account: Account = Depends(re
     return ok(await evaluation.start_batch_run(case_ids, account.id))
 
 
+@router.get("/eval/regression")
+async def eval_regression(a: str = "", b: str = "", account: Account = Depends(require_permission("eval:manage"))):
+    """W5-5：两版 prompt 批量评测成绩配对对比（显著性检验）。"""
+    from app.platform.evaluation import regression
+
+    return ok(await regression.paired_regression(a, b))
+
+
 @router.post("/eval/samples/import")
 async def eval_samples_import(payload: dict[str, Any], account: Account = Depends(require_permission("eval:manage"))):
     """W5-4：线上采样导入（脱敏 → 待复核）。"""

@@ -411,6 +411,7 @@ class Runner:
         await self.call(admin, "GET", "/admin/eval/history")
         smoke_case = await self.call(admin, "POST", "/admin/eval/cases", route="/admin/eval/cases", body={"scene": "sales_price", "input": "预算多少合适", "rubric": "先澄清预算与人数", "expected_keywords": ["预算"]})
         await self.call(admin, "PUT", f"/admin/eval/cases/{smoke_case['id']}", route="/admin/eval/cases/{case_id}", body={**smoke_case, "rubric": "先澄清预算与人数，再给方案"})
+        await self.call(admin, "GET", "/admin/eval/regression?a=sales/actor@v1&b=sales/actor@v2", route="/admin/eval/regression")
         await self.call(admin, "POST", "/admin/eval/samples/import", body={"domain": "sales", "limit": 3})
         samples = await self.call(admin, "GET", "/admin/eval/samples", route="/admin/eval/samples")
         if samples.get("items"):

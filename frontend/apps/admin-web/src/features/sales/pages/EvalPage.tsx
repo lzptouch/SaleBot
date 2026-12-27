@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { api } from "@salebot/api-client";
-import { ActionForm, asItems, Button, Card, Feedback, Input, Json, LoadingError, Page, RecordTable, useAction, useResource,  type Data } from "@salebot/ui";
+import { ActionForm, asItems, Button, Card, Feedback, Input, Json, LoadingError, Page, RecordTable, useAction, useResource, errorText,  type Data } from "@salebot/ui";
 
 function OnlineSamplingCard({ onChanged }: { onChanged: () => void }) {
   const [domain, setDomain] = useState("sales");
@@ -83,6 +83,67 @@ function OnlineSamplingCard({ onChanged }: { onChanged: () => void }) {
     </Card>
   );
 }
+function RegressionCard() {
+  const [refA, setRefA] = useState("sales/actor@v1");
+  const [refB, setRefB] = useState("sales/actor@v2");
+  const [report, setReport] = useState<Data | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+
+  async function compare() {
+    setBusy(true);
+    setError("");
+    try {
+      setReport(await api.get<Data>(`/admin/eval/regression?a=${encodeURIComponent(refA)}&b=${encodeURIComponent(refB)}`));
+    } catch (err) {
+      setError(errorText(err, "对比失败"));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const stats = report?.stats as Data | undefined;
+  return (
+    <Card
+      title="回归对比（W5-5）"
+      actions={
+        <div className="filters">
+          <Input value={refA} onChange={(e) => setRefA(e.target.value)} placeholder="版本 A（如 sales/actor@v1）" style={{ width: 180 }} aria-label="版本 A" />
+          <Input value={refB} onChange={(e) => setRefB(e.target.value)} placeholder="版本 B（如 sales/actor@v2）" style={{ width: 180 }} aria-label="版本 B" />
+          <Button variant="secondary" disabled={busy} onClick={() => void compare()}>配对对比</Button>
+        </div>
+      }
+    >
+      <Feedback error={error} message="" />
+      {!report && <p className="app-small app-muted">输入两个 prompt 版本，按批量评测成绩做配对 t 检验（正差异 = A 优于 B）。</p>}
+      {report && stats?.insufficient && (
+        <p className="app-small" style={{ color: "#b45309" }}>
+          配对样本不足：{String(stats.n)} 对（需 ≥ {String(stats.min_required)}）。请先用两版本各跑一轮批量评测。
+        </p>
+      )}
+      {report && !stats?.insufficient && (
+        <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(140px, 1fr))", gap: 12 }}>
+          {[
+            { label: "配对用例", value: `${String(stats?.n ?? 0)} 对` },
+            { label: "平均分差 (A-B)", value: String(stats?.mean_diff ?? "—") },
+            { label: "t 统计量", value: String(stats?.t_stat ?? "—") },
+            { label: "p 值", value: String(stats?.p_value ?? "—") },
+            { label: "Cohens d", value: stats?.cohens_d === null || stats?.cohens_d === undefined ? "—" : String(stats?.cohens_d) },
+            {
+              label: "结论",
+              value: stats?.significant ? `差异显著，${String(stats?.better ?? "")} 更优` : "差异不显著",
+            },
+          ].map((tile) => (
+            <div key={tile.label} style={{ border: "1px solid #e2e8f0", borderRadius: 10, padding: "10px 12px", background: "#fff" }}>
+              <div className="app-small app-muted">{tile.label}</div>
+              <div style={{ fontSize: 18, fontWeight: 700, marginTop: 2 }}>{tile.value}</div>
+            </div>
+          ))}
+        </div>
+      )}
+    </Card>
+  );
+}
 export function EvalPage() {
   const results = useResource<Data>("/admin/eval/results");
   const scenes = useResource<Data[]>("/admin/eval/scenes");
@@ -115,6 +176,7 @@ export function EvalPage() {
     />
     <div className="two-columns"><ActionForm title="新增评测用例" submitLabel="保存用例" fields={[{ name: "scene", label: "场景 ID", initial: "sales_price" }, { name: "input", label: "客户输入", required: true }, { name: "reference_answer", label: "参考答案（可选）" }, { name: "rubric", label: "评分要点", type: "textarea" }]} onSubmit={(values) => api.post("/admin/eval/cases", { ...values, expected_keywords: values.input.split(/[，,\s]+/).filter(Boolean).slice(0, 3) })} onSuccess={() => cases.reload()} /><Card title="批量评测" actions={<Button disabled={action.busy || !caseOptions.length} onClick={() => void runBatch()}>运行全部用例</Button>}><Feedback error={action.error} message={action.message} />{batchRun ? <Json value={{ run_id: batchRun.run_id, status: batchRun.status, finished: batchRun.finished, total: batchRun.total, results: batchRun.results }} /> : <p>点击按钮使用当前模型批量生成并评分。</p>}</Card></div>
     <OnlineSamplingCard onChanged={() => void cases.reload()} />
+    <RegressionCard />
     {judgeResult !== null && <Card title="本次裁判结果"><Json value={judgeResult} /></Card>}
     <div className="two-columns"><Card title="评测场景"><LoadingError loading={scenes.loading} error={scenes.error} />{!scenes.loading && !scenes.error && <RecordTable items={asItems(scenes.data)} columns={[{ key: "id", label: "场景 ID" }, { key: "name", label: "场景名称" }, { key: "case_count", label: "用例数" }, { key: "description", label: "说明" }]} />}</Card><Card title="评测用例" actions={<Button variant="secondary" onClick={() => void cases.reload()}>刷新</Button>}><LoadingError loading={cases.loading} error={cases.error} />{!cases.loading && !cases.error && <RecordTable items={asItems(cases.data)} columns={[{ key: "id", label: "用例" }, { key: "scene_name", label: "场景" }, { key: "input", label: "输入" }, { key: "expected_keywords", label: "期望关键词", render: (row) => <Json value={row.expected_keywords} /> }]} />}</Card></div>
     <div className="two-columns"><Card title="最新评测结果"><LoadingError loading={results.loading} error={results.error} />{!results.loading && !results.error && <Json value={results.data} />}</Card><Card title="评测聚合"><LoadingError loading={history.loading} error={history.error} />{!history.loading && !history.error && <Json value={history.data} />}</Card></div>
