@@ -19,7 +19,7 @@ function fmtPercent(value: unknown): string {
   return `${(Number(value) * 100).toFixed(1)}%`;
 }
 
-function EfficiencyCards({ data }: { data: Data | undefined }) {
+function EfficiencyCards({ data }: { data: Data | null }) {
   const tiles: Array<{ label: string; value: string; hint?: string }> = [
     { label: "一次解决率 FCR", value: fmtPercent(data?.fcr), hint: "无转接人工会话占比" },
     { label: "首次响应", value: fmtSeconds(data?.first_response_seconds), hint: "全体会话首条应答均值" },

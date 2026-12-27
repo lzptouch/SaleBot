@@ -442,7 +442,7 @@ async def test_prompt_registry_load_hook_and_full_scan():
     assert ref is not None and ref.versioned is True and ref.domain == "sales"  # W1-1 起 sales 模板带版本
 
     data = prompt_registry.list_prompts()
-    assert data["total"] >= 20 and data["versioned"] == 15  # 15 个销售模板已声明版本（W1-1）
+    assert data["total"] >= 21 and data["versioned"] == 16  # 15 个销售模板 + service/copilot@v1（W2-5）
     assert any(p["ref"] == "sales/actor@v1" for p in data["prompts"])
 
 
@@ -1000,3 +1000,107 @@ async def test_sales_funnel_layers_and_prompt_version_slice():
 
             await db.execute(sql_delete(SalesCandidate).where(SalesCandidate.thread_id.like(f"t-{uid}-%")))
             await db.commit()
+
+
+# ---------- W2-5 坐席 Copilot 建议 ----------
+
+
+class FakeCopilotRedis:
+    def __init__(self):
+        self.store: dict[str, str] = {}
+
+    async def get(self, k):
+        return self.store.get(k)
+
+    async def set(self, k, v, ex=None):
+        self.store[k] = v
+        return True
+
+    async def delete(self, *keys):
+        for k in keys:
+            self.store.pop(k, None)
+
+
+@pytest.fixture
+async def copilot_session():
+    """归属坐席的进行中会话 + 消息，供 Copilot 使用。"""
+    from app.bootstrap.models import ServiceMessage, ServiceSession
+    from app.shared.db import SessionLocal, gen_id
+
+    session = ServiceSession(
+        id=gen_id("sess"),
+        account_id=f"acc_copilot_{time.time_ns()}",
+        stage="human",
+        status="active",
+        assignee_id="agent_copilot_ut",
+    )
+    msgs = [
+        ServiceMessage(id=gen_id("msg"), session_id=session.id, seq=1, sender_role="user", sender_id=session.account_id, content="我的退款什么时候到账"),
+        ServiceMessage(id=gen_id("msg"), session_id=session.id, seq=2, sender_role="agent", sender_id=session.assignee_id, content="已为您加急处理"),
+    ]
+    async with SessionLocal() as db:
+        db.add(session)
+        db.add_all(msgs)
+        await db.commit()
+    return session.id
+
+
+@pytest.mark.asyncio
+async def test_copilot_suggestion_ok_and_idempotent(copilot_session, monkeypatch):
+    from app.modules.service import copilot
+    from app.shared import llm as llm_core
+
+    fake_redis = FakeCopilotRedis()
+    monkeypatch.setattr(copilot, "redis_client", fake_redis)
+
+    class FakeUsage:
+        model = "fake-model"
+
+    class FakeGateway:
+        async def chat_json(self, **kwargs):
+            assert kwargs["scene"] == "service_copilot"
+            return {"suggestion": "您好，退款已在加急通道，预计 24 小时内原路退回。", "citations": [{"title": "退款政策", "url": ""}]}, FakeUsage()
+
+    monkeypatch.setattr(llm_core, "get_gateway", lambda: FakeGateway())
+
+    ok_state = await copilot.generate_suggestion(copilot_session, "agent_copilot_ut")
+    assert ok_state["status"] == "ok" and ok_state["suggestion_id"]
+    assert "退款" in ok_state["text"] and ok_state["citations"]
+
+    # 新鲜建议幂等复用：request 不触发重新生成（gateway 已 monkeypatch，重复调用也安全）
+    again = await copilot.request_suggestion(copilot_session, "agent_copilot_ut")
+    assert again["status"] == "ok" and again["suggestion_id"] == ok_state["suggestion_id"]
+
+
+@pytest.mark.asyncio
+async def test_copilot_llm_unavailable_degrades(copilot_session, monkeypatch):
+    from app.modules.service import copilot
+    from app.shared import llm as llm_core
+
+    fake_redis = FakeCopilotRedis()
+    monkeypatch.setattr(copilot, "redis_client", fake_redis)
+
+    class FailingGateway:
+        async def chat_json(self, **kwargs):
+            raise llm_core.LLMUnavailable("上游欠费")
+
+    monkeypatch.setattr(llm_core, "get_gateway", lambda: FailingGateway())
+    state = await copilot.generate_suggestion(copilot_session, "agent_copilot_ut")
+    assert state["status"] == "error"
+    assert "LLM 上游不可用" in state["message"]
+    # 状态可读回（轮询契约）
+    cached = await copilot.get_suggestion(copilot_session)
+    assert cached["status"] == "error"
+
+
+@pytest.mark.asyncio
+async def test_copilot_permission_guard(copilot_session, monkeypatch):
+    from app.modules.service import copilot
+    from app.shared import llm as llm_core
+    from app.shared.errors import DomainError
+
+    monkeypatch.setattr(copilot, "redis_client", FakeCopilotRedis())
+    monkeypatch.setattr(llm_core, "get_gateway", lambda: (_ for _ in ()).throw(AssertionError("不应调用 LLM")))
+    with pytest.raises(DomainError) as exc:
+        await copilot.generate_suggestion(copilot_session, "agent_other")
+    assert exc.value.status == 403

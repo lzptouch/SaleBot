@@ -237,6 +237,8 @@ class Runner:
         await self.call(owner, "GET", "/agent/inbox")
         await self.call(owner, "GET", f"/agent/tasks/{task_id}", route="/agent/tasks/{task_id}")
         await self.call(owner, "GET", f"/agent/sessions/{session_id}/messages", route="/agent/sessions/{session_id}/messages")
+        await self.call(owner, "POST", f"/agent/sessions/{session_id}/suggest", route="/agent/sessions/{session_id}/suggest", body={})
+        await self.call(owner, "GET", f"/agent/sessions/{session_id}/suggest", route="/agent/sessions/{session_id}/suggest")
         await self.call(owner, "POST", f"/agent/sessions/{session_id}/messages", route="/agent/sessions/{session_id}/messages", body={"text": "您好，我来核实投诉问题。"})
         await self.call(user, "GET", f"/user/service/sessions/{session_id}/offline", route="/user/service/sessions/{session_id}/offline")
         await self.call(user, "POST", f"/user/service/sessions/{session_id}/offline/ack", route="/user/service/sessions/{session_id}/offline/ack", body={"all": True})
