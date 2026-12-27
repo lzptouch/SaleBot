@@ -57,6 +57,8 @@ class SalesCandidate(Base, TimestampMixin):
     reviewed_at: Mapped[datetime | None] = mapped_column(DATETIME(fsp=3))
     reject_reason: Mapped[str] = mapped_column(String(500), default="")
     delivered_message_id: Mapped[str] = mapped_column(String(64), default="")
+    # W1-6：候选生成时绑定的 prompt 版本（sales/actor@vN），漏斗归因切片键
+    prompt_version: Mapped[str] = mapped_column(String(128), default="", index=True)
     delivered_at: Mapped[datetime | None] = mapped_column(DATETIME(fsp=3))
     recalled_at: Mapped[datetime | None] = mapped_column(DATETIME(fsp=3))
     recall_reason: Mapped[str] = mapped_column(String(255), default="")

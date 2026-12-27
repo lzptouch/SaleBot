@@ -376,6 +376,7 @@ async def send_sales_message(account: Account, text: str, request_message_id: st
             compliance={**(result.get("compliance") or {}), **({"llm_error": result.get("error_detail", "")} if failed else {})},
             citations=result.get("citations") or [],
             request_message_id=request_message_id,
+            prompt_version=result.get("prompt_ref") or "",
         )
         if candidate.compliance.get("blocked"):
             candidate.status = "rejected"

@@ -6,8 +6,8 @@ export default defineConfig({
   server: {
     port: 5274,
     proxy: {
-      "/api": { target: "http://127.0.0.1:8100", changeOrigin: true },
-      "/ws": { target: "http://127.0.0.1:8100", ws: true },
+      "/api": { target: process.env.SALEBOT_API_TARGET || "http://127.0.0.1:8100", changeOrigin: true },
+      "/ws": { target: process.env.SALEBOT_API_TARGET || "http://127.0.0.1:8100", ws: true },
     },
   },
 });

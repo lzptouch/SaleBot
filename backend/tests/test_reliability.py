@@ -929,3 +929,74 @@ async def test_vision_annotation_save_and_export():
     assert doc["image_id"] == "img_ut_conf" and doc["corrections"]["order_no"] == "REAL123"
     rows = await repository.export_annotations(limit=50)
     assert any(r["annotation_id"] == doc["annotation_id"] for r in rows)
+
+
+# ---------- W1-5/W1-6 管道看板与漏斗归因 ----------
+
+
+@pytest.mark.asyncio
+async def test_sales_pipeline_aggregation_from_conversations():
+    from app.modules.sales.pipeline import build_pipeline
+
+    thread_id = f"customer:ut-pipe-{time.time_ns()}"
+    base = datetime(2026, 12, 27, 8, 0, 0, tzinfo=UTC)
+    doc = {
+        "thread_id": thread_id,
+        "account_id": "acc_ut_pipe",
+        "phase": "TRUST_BUILDING",
+        "phase_history": [
+            {"target": "ACQUISITION", "at": base.isoformat()},
+            {"target": "TRUST_BUILDING", "at": (base + timedelta(seconds=200)).isoformat()},
+        ],
+    }
+    await __import__("app.shared.mongo", fromlist=["collection"]).collection("conversations").insert_one(dict(doc))
+    try:
+        data = await build_pipeline(now=base + timedelta(seconds=500))
+        stage_map = {s["phase"]: s for s in data["stages"]}
+        assert stage_map["ACQUISITION"]["count"] >= 1
+        assert stage_map["ACQUISITION"]["avg_dwell_seconds"] is not None
+        assert stage_map["TRUST_BUILDING"]["count"] >= 1
+        assert data["total_threads"] >= 1
+    finally:
+        await __import__("app.shared.mongo", fromlist=["collection"]).collection("conversations").delete_many({"thread_id": thread_id})
+
+
+@pytest.mark.asyncio
+async def test_sales_funnel_layers_and_prompt_version_slice():
+    from app.bootstrap.models import SalesCandidate
+    from app.modules.sales.pipeline import build_funnel
+    from app.shared.db import SessionLocal, gen_id
+
+    uid = time.time_ns()
+    rows = [
+        SalesCandidate(candidate_id=gen_id("cand"), thread_id=f"t-{uid}-1", account_id="acc_ut", content="a", status="approved", approval_mode="auto", delivered_message_id="m1", prompt_version="sales/actor@v1"),
+        SalesCandidate(candidate_id=gen_id("cand"), thread_id=f"t-{uid}-1", account_id="acc_ut", content="b", status="approved", approval_mode="human", prompt_version="sales/actor@v1"),
+        SalesCandidate(candidate_id=gen_id("cand"), thread_id=f"t-{uid}-2", account_id="acc_ut", content="c", status="pending", approval_mode="human", prompt_version="sales/actor@v2"),
+    ]
+    async with SessionLocal() as db:
+        db.add_all(rows)
+        await db.commit()
+    try:
+        funnel = await build_funnel()
+        layer_map = {layer["key"]: layer for layer in funnel["layers"]}
+        assert layer_map["reached"]["count"] >= 2  # distinct threads
+        assert layer_map["candidates"]["count"] >= 3
+        assert layer_map["approved"]["count"] >= 2
+        assert layer_map["delivered"]["count"] >= 1
+        assert funnel["by_approval"]["auto"] >= 1 and funnel["by_approval"]["human"] >= 1
+        for layer in funnel["layers"][1:]:
+            if layer["rate"] is not None:
+                assert layer["rate"] > 0  # 历史数据 approval_mode 口径参差，不强制层间单调
+
+        sliced = await build_funnel(prompt_version="sales/actor@v2")
+        assert sliced["sliced"] is True
+        assert sliced["total_candidates"] == 1
+        sliced_map = {layer["key"]: layer for layer in sliced["layers"]}
+        assert sliced_map["candidates"]["count"] == 1
+        assert sliced_map["approved"]["count"] == 0
+    finally:
+        async with SessionLocal() as db:
+            from sqlalchemy import delete as sql_delete
+
+            await db.execute(sql_delete(SalesCandidate).where(SalesCandidate.thread_id.like(f"t-{uid}-%")))
+            await db.commit()

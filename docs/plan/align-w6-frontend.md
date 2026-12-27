@@ -40,8 +40,8 @@
 | # | 任务 | 说明 |
 | --- | --- | --- |
 | W6-4 | 效率指标卡 | admin-web 监控页接入 `/admin/service/efficiency`：FCR、首次响应、解决时长、CSAT 四卡 + 按坐席表 |
-| W6-5 | 管道看板页 | admin-web 新页：六阶段列卡片（计数 + 平均停留），漏斗切片选择器（prompt 版本） |
-| W6-6 | Copilot 建议条 | agent-web 会话：建议以可插入输入框的浮条展示，引用来源可展开 |
+| W6-5 | ~~管道看板页~~ ✅ | 已实施：admin-web `/pipeline` 页——六阶段卡片（计数/平均/中位停留/转化）+ 漏斗条与 prompt 版本切片输入；浏览器实测通过（16-pipeline-board.spec） |
+| W6-6 | Copilot 建议条 | agent-web 会话：建议以可插入输入框的浮条展示，引用来源可展开（依赖 W2-5） |
 | W6-7 | 置信度展示 | user-web / agent-web 图片解析卡：低置信字段「待确认」角标 |
 | W6-8 | 四端回归 | Playwright 四端套件全绿；新增页面补 spec |
 
