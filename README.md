@@ -71,5 +71,4 @@ docker compose -f deploy/docker/docker-compose.app.yml up -d --build
 
 ---
 
-开发门禁与测试命令见 [CONTRIBUTING.md](CONTRIBUTING.md)；
 架构与演进计划见 [docs/](docs/README.md)。
