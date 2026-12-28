@@ -1,14 +1,7 @@
-<div align="center">
-
 # 🛒 SaleBot
 
-**销售与客服一体化系统**
-
-统一 FastAPI 后端 · 四个 React 前端 · 用户 / 客服 / 审核员 / 管理员四类角色
-
-</div>
-
----
+销售与客服一体化系统 —— 统一 FastAPI 后端、四个 React 前端，覆盖
+用户 / 客服 / 审核员 / 管理员四类角色。
 
 ## ✨ 功能说明
 
@@ -41,7 +34,8 @@ cp .env.example .env
 .venv/bin/python -m app.main         # 启动于 :8100，接口文档 /docs
 ```
 
-> 💡 在 `.env` 中配置 `LLM_PROVIDERS` 与 `RAG_BASE_URL` 可接入真实大模型与外部知识库（模板见 `.env.example`）；未配置 RAG 时对话自动降级，不影响其他功能。
+> 💡 在 `.env` 中配置 `LLM_PROVIDERS` 与 `RAG_BASE_URL` 可接入真实大模型与外部知识库
+> （模板见 `.env.example`）；未配置 RAG 时对话自动降级，不影响其他功能。
 
 ### ③ 启动四个前端
 
@@ -54,7 +48,9 @@ npm run dev -w @salebot/reviewer-web  # 审核员端  http://localhost:5275
 npm run dev -w @salebot/admin-web     # 管理员端  http://localhost:5276
 ```
 
-> 💡 四端经 Vite 将 `/api` 与 `/ws` 代理到 `8100`（可用环境变量 `SALEBOT_API_TARGET` 指向其他后端地址）；Cookie 按端隔离，同一浏览器可同时登录四端。
+> 💡 四端经 Vite 将 `/api` 与 `/ws` 代理到 `8100`
+> （可用环境变量 `SALEBOT_API_TARGET` 指向其他后端地址）；
+> Cookie 按端隔离，同一浏览器可同时登录四端。
 
 ### ④ 登录演示
 
@@ -75,8 +71,5 @@ docker compose -f deploy/docker/docker-compose.app.yml up -d --build
 
 ---
 
-<div align="center">
-
-开发门禁与测试命令见 [CONTRIBUTING.md](CONTRIBUTING.md) · 架构与演进计划见 [docs/](docs/README.md)
-
-</div>
+开发门禁与测试命令见 [CONTRIBUTING.md](CONTRIBUTING.md)；
+架构与演进计划见 [docs/](docs/README.md)。
