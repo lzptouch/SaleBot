@@ -11,19 +11,6 @@
 - **平台支撑**：RBAC + CSRF + MFA；规则 + LLM 双层合规；评测裁判与批量评测（线上采样 → 复核入集 → 按 prompt 版本回归对比）；记忆系统（事件流 + 事实版本链）；审计与 SIEM 推送；隐私导出 / 擦除。
 - **基础设施**：LLM 网关（声明式多 provider、熔断、主备、限流、按模态成本归集）；事务性 outbox + Redis Stream 任务队列（api / worker 进程分离部署）；全局限流与优雅停机；分层健康探针；Prometheus 双轨指标。
 
-## 目录结构
-
-```text
-backend/app/modules/     业务域：service（客服）/ sales（销售）/ vision（图像）/ mall（商城）
-backend/app/platform/    平台支撑：identity / knowledge / memory / compliance / evaluation / operations / audit
-backend/app/shared/      共享内核：LLM 网关 / RAG / WS / DB / Redis / 限流 / outbox / 执行器
-backend/app/bootstrap/   组合根：lifespan / routers / jobs / purge 注册表
-frontend/apps/           四端 SPA：user（5273）/ agent（5274）/ reviewer（5275）/ admin（5276）
-frontend/packages/       共享包：ui / api-client / auth / ws-client / types
-deploy/docker/           数据库与全栈 Compose（含 worker 服务）
-docs/                    现状分析 / 知识点 / 面试题库 / 对齐计划
-```
-
 ## 使用说明
 
 ### 1. 部署数据库（MySQL / Redis / MongoDB）
