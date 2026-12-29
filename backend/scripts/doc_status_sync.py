@@ -18,7 +18,7 @@ def render_block(topic: str, status: str, evidence: str, gap: str) -> str:
     icon = {"✅": "✅ 已实现", "🟡": "🟡 部分实现", "❌": "❌ 未实现", "📄": "📄 索引与基线"}.get(status, status)
     return (
         "<!-- doc-status:start -->\n"
-        "> **实现状态（2026-12-13 按代码树核对）**\n>\n"
+        "> **实现状态（2026-12-29 按代码树核对）**\n>\n"
         f"> - 主题：{topic}\n"
         f"> - 状态：**{icon}**\n"
         f"> - 实现证据：{evidence}\n"
