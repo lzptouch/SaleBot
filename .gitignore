@@ -25,3 +25,9 @@ frontend/tests/e2e/report.json
 
 # OS
 .DS_Store
+
+# Local-only docs (not for remote)
+docs/analysis/
+docs/interview/
+docs/knowledge/
+docs/plan/
