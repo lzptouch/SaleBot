@@ -6,5 +6,6 @@
   "types": "src/index.ts",
   "dependencies": {
     "@salebot/api-client": "*"
-  }
+  },
+  "license": "Apache-2.0"
 }
