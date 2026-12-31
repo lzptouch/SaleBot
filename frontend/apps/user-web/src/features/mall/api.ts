@@ -26,6 +26,7 @@ export type MallReview = {
   status: string;
   reply?: string;
   helpful_count?: number;
+  images?: string[];
   created_at?: string;
 };
 
@@ -107,7 +108,7 @@ export const mallApi = {
     api.post<{ order: MallOrder }>(`/mall/orders/${encodeURIComponent(id)}/cancel`, { reason }),
   confirmOrder: (id: string) => api.post<{ order: MallOrder }>(`/mall/orders/${encodeURIComponent(id)}/confirm`, {}),
 
-  createReview: (orderId: string, body: { order_item_id: string; rating: number; content: string }) =>
+  createReview: (orderId: string, body: { order_item_id: string; rating: number; content: string; images?: string[] }) =>
     api.post<MallReview>(`/mall/orders/${encodeURIComponent(orderId)}/reviews`, body),
   productReviews: (productId: string, page = 1) =>
     api.get<{ items: MallReview[]; total: number; page: number; page_size: number; summary: { avg_rating: number; review_count: number; distribution: Record<string, number> } }>(
@@ -146,7 +147,178 @@ export const mallApi = {
 
   balance: () => api.get<MallBalance>("/mall/balance"),
   recharge: (amount: number) => api.post<{ balance: MallBalance }>("/mall/balance/recharge", { amount }),
+  memberProfile: () => api.get<MemberProfile>("/mall/member/profile"),
+  memberLevels: () => api.get<{ items: MemberLevel[] }>("/mall/member/levels"),
+  setPayPassword: (password: string, currentPassword = "") =>
+    api.post<{ account_id: string; pay_password_set: boolean }>("/mall/member/pay-password", {
+      password,
+      current_password: currentPassword,
+    }),
+  walletLogs: (assetType = "", page = 1) =>
+    api.get<Paged<WalletLog>>(`/mall/wallet/logs${query({ asset_type: assetType, page, page_size: 20 })}`),
+  payMethods: (scene: "order" | "recharge") =>
+    api.get<{ items: PayMethod[] }>(`/mall/pay-methods${query({ scene })}`),
+  rechargeTemplates: () => api.get<{ items: RechargeTemplate[] }>("/mall/recharge/templates"),
+  createRechargeOrder: (templateId: string, requestId: string) =>
+    api.post<RechargeOrder>("/mall/recharge/orders", { template_id: templateId, request_id: requestId }),
+  rechargeOrders: (page = 1) =>
+    api.get<Paged<RechargeOrder>>(`/mall/recharge/orders${query({ page, page_size: 20 })}`),
+  payRechargeOrder: (id: string, method: string) =>
+    api.post<RechargeOrder & { payment?: unknown; pending?: boolean }>(
+      `/mall/recharge/orders/${encodeURIComponent(id)}/pay`,
+      { method },
+    ),
+  cancelRechargeOrder: (id: string) =>
+    api.post<RechargeOrder>(`/mall/recharge/orders/${encodeURIComponent(id)}/cancel`, {}),
+  withdrawals: (page = 1) =>
+    api.get<Paged<WithdrawRequest>>(`/mall/withdrawals${query({ page, page_size: 20 })}`),
+  applyWithdrawal: (body: {
+    amount: number;
+    pay_password: string;
+    channel: string;
+    account_info: string;
+    request_id: string;
+  }) => api.post<WithdrawRequest>("/mall/withdrawals", body),
+  cancelWithdrawal: (id: string) =>
+    api.post<WithdrawRequest>(`/mall/withdrawals/${encodeURIComponent(id)}/cancel`, {}),
+  brands: () => api.get<{ items: Array<{ id: string; name: string; logo: string }> }>("/mall/brands"),
+  articles: (page = 1) => api.get<Paged<ContentArticle>>(`/mall/articles?page=${page}&page_size=20`),
+  article: (id: string) => api.get<ContentArticle>(`/mall/articles/${encodeURIComponent(id)}`),
+  policy: (type: "service" | "privacy" | "after_sale") => api.get<ContentPolicy>(`/mall/policies/${type}`),
+  activityAreas: () => api.get<{ items: ContentActivityArea[] }>("/mall/activity-areas"),
+  contentHome: () => api.get<ContentHome>("/mall/content/home"),
+  liveRooms: () => api.get<{ items: LiveRoom[] }>("/mall/live/rooms"),
+  liveRoom: (id: string) => api.get<LiveRoom>(`/mall/live/rooms/${encodeURIComponent(id)}`),
+  uploadReviewImage: (file: File) => api.upload<{ url: string }>("/mall/review-images/upload", file),
   hotProducts: () => api.get<HotProductBoard>("/user/messages/hot-products"),
+};
+
+export type ContentArticle = {
+  id: string;
+  title: string;
+  category: string;
+  cover_url: string;
+  summary: string;
+  content: string;
+  published_at?: string;
+};
+
+export type ContentPolicy = { id: string; type: string; title: string; content: string };
+
+export type ContentActivityArea = {
+  id: string;
+  title: string;
+  subtitle: string;
+  image_url: string;
+  starts_at?: string;
+  ends_at?: string;
+  active: boolean;
+  products: Array<{ id: string; title: string; image_url: string; price: number; status: string }>;
+};
+
+export type ContentDecorationItem = {
+  id: string;
+  type: string;
+  title: string;
+  image_url: string;
+  link_type: string;
+  link_value: string;
+  config?: Record<string, unknown>;
+};
+
+export type ContentHome = {
+  decorations: Array<{ id: string; scene: string; title: string; items: ContentDecorationItem[] }>;
+  activity_areas: ContentActivityArea[];
+  hot_searches: Array<{ id: string; keyword: string; hit_count: number }>;
+  articles: ContentArticle[];
+};
+
+export type LiveRoom = {
+  id: string;
+  title: string;
+  cover_url: string;
+  room_id: string;
+  room_url: string;
+  anchor_name: string;
+  starts_at?: string;
+  ends_at?: string;
+  status: string;
+  products: Array<{ id: string; title: string; image_url: string; price: number; status: string }>;
+};
+
+export type MemberLevel = {
+  id: string;
+  name: string;
+  growth_threshold: number;
+  discount_rate: number;
+  benefits: string[];
+  status: string;
+};
+
+export type MemberProfile = {
+  account_id: string;
+  growth_value: number;
+  total_consume: number;
+  level: MemberLevel | null;
+  next_level: { id: string; name: string; growth_threshold: number; gap: number } | null;
+  pay_password_set: boolean;
+  pay_password_locked: boolean;
+};
+
+export type WalletLog = {
+  id: string;
+  asset_type: string;
+  change: number;
+  balance_after: number;
+  frozen_after: number;
+  reason: string;
+  ref_id: string;
+  created_at?: string;
+};
+
+export type PayMethod = {
+  code: string;
+  name: string;
+  enabled: boolean;
+  scenes: string[];
+  description: string;
+};
+
+export type RechargeTemplate = {
+  id: string;
+  title: string;
+  amount: number;
+  bonus_amount: number;
+  points_bonus: number;
+  growth_bonus: number;
+  status: string;
+};
+
+export type RechargeOrder = {
+  id: string;
+  recharge_no: string;
+  amount: number;
+  bonus_amount: number;
+  total_credit: number;
+  points_bonus: number;
+  growth_bonus: number;
+  pay_method: string;
+  status: string;
+  created_at?: string;
+  paid_at?: string;
+};
+
+export type WithdrawRequest = {
+  id: string;
+  withdraw_no: string;
+  amount: number;
+  fee_amount: number;
+  actual_amount: number;
+  channel: string;
+  account_info: string;
+  status: string;
+  reviewer_note?: string;
+  created_at?: string;
 };
 
 export type MallRefundRequest = {

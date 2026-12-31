@@ -15,7 +15,7 @@ from sqlalchemy.exc import IntegrityError
 
 from app.bootstrap.models import Order, OrderItem, Product
 from app.modules.mall import states
-from app.modules.mall.models import MallReview
+from app.modules.mall.models import MallReview, MallReviewImage
 from app.platform import compliance as compliance_engine
 from app.shared.db import SessionLocal, gen_id, utcnow
 from app.shared.errors import DomainError
@@ -48,6 +48,11 @@ async def create_review(account_id: str, order_id: str, payload: dict[str, Any])
     rating = int(payload.get("rating", 5))
     content = str(payload.get("content") or "").strip()
     images = payload.get("images") if isinstance(payload.get("images"), list) else None
+    clean_images = [
+        str(image).strip()[:1024]
+        for image in (images or [])
+        if str(image or "").strip()
+    ][:9]
     if not order_item_id:
         raise DomainError("VALIDATION_ERROR", "缺少订单明细", 422)
     if not 1 <= rating <= 5:
@@ -77,7 +82,7 @@ async def create_review(account_id: str, order_id: str, payload: dict[str, Any])
                 account_id=account_id,
                 rating=rating,
                 content=content,
-                images=json_value(images) if images else None,
+                images=json_value(clean_images) if clean_images else None,
                 status=REVIEW_PENDING if report.get("blocked") else REVIEW_VISIBLE,
             )
             db.add(review)
@@ -85,6 +90,14 @@ async def create_review(account_id: str, order_id: str, payload: dict[str, Any])
                 await db.flush()
             except IntegrityError:
                 raise DomainError("MALL_REVIEW_DUPLICATE", "该商品已评价过", 409) from None
+            for index, image_url in enumerate(clean_images):
+                db.add(
+                    MallReviewImage(
+                        review_id=review.id,
+                        url=image_url,
+                        sort_order=index,
+                    )
+                )
             await _sync_product_rating(db, item.product_id)
             return model_dict(review)
 
@@ -122,7 +135,19 @@ async def list_product_reviews(product_id: str, *, page: int = 1, page_size: int
             "review_count": int(product.review_count or 0) if product else 0,
             "distribution": distribution,
         }
-        return {"items": [model_dict(r) for r in rows], "total": int(total or 0), "page": page, "page_size": page_size, "summary": summary}
+        items = []
+        for row in rows:
+            data = model_dict(row)
+            images = (
+                await db.execute(
+                    select(MallReviewImage)
+                    .where(MallReviewImage.review_id == row.id)
+                    .order_by(MallReviewImage.sort_order)
+                )
+            ).scalars().all()
+            data["images"] = [image.url for image in images] or list(row.images or [])
+            items.append(data)
+        return {"items": items, "total": int(total or 0), "page": page, "page_size": page_size, "summary": summary}
 
 
 async def mark_helpful(review_id: str) -> dict[str, Any]:
@@ -148,7 +173,19 @@ async def list_reviews_admin(*, status: str = "", product_id: str = "", page: in
         rows = (
             await db.execute(stmt.order_by(MallReview.created_at.desc()).offset((page - 1) * page_size).limit(page_size))
         ).scalars().all()
-        return {"items": [model_dict(r) for r in rows], "total": int(total or 0), "page": page, "page_size": page_size}
+        items = []
+        for row in rows:
+            data = model_dict(row)
+            images = (
+                await db.execute(
+                    select(MallReviewImage)
+                    .where(MallReviewImage.review_id == row.id)
+                    .order_by(MallReviewImage.sort_order)
+                )
+            ).scalars().all()
+            data["images"] = [image.url for image in images] or list(row.images or [])
+            items.append(data)
+        return {"items": items, "total": int(total or 0), "page": page, "page_size": page_size}
 
 
 async def moderate_review(review_id: str, action: str, reply: str = "") -> dict[str, Any]:

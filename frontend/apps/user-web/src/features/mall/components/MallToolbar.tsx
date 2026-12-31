@@ -41,6 +41,8 @@ export function MallToolbar({
         {action}
         <Button variant="secondary" onClick={() => navigate("/mall/coupons")}>领券中心</Button>
         <Button variant="secondary" onClick={() => navigate("/mall/favorites")}>我的收藏</Button>
+        <Button variant="secondary" onClick={() => navigate("/mall/member")}>会员与钱包</Button>
+        <Button variant="secondary" onClick={() => navigate("/mall/content")}>发现</Button>
         <Button variant="secondary" onClick={() => navigate("/mall/orders")}>我的订单</Button>
         <Button variant="secondary" onClick={() => navigate("/mall/cart")}>
           购物车 {cartCount > 0 ? <Badge tone="orange">{cartCount}</Badge> : null}

@@ -26,6 +26,8 @@ export default function MallOrderDetailPage() {
   const [reviewingItem, setReviewingItem] = useState("");
   const [reviewRating, setReviewRating] = useState(5);
   const [reviewContent, setReviewContent] = useState("");
+  const [reviewImages, setReviewImages] = useState<string[]>([]);
+  const [uploadingReviewImage, setUploadingReviewImage] = useState(false);
   const [reviewedItems, setReviewedItems] = useState<Set<string>>(new Set());
   const [refunds, setRefunds] = useState<MallRefundRequest[]>([]);
   const [refundingItem, setRefundingItem] = useState("");
@@ -122,10 +124,11 @@ export default function MallOrderDetailPage() {
     setError("");
     setNotice("");
     try {
-      const created = await mallApi.createReview(orderId, { order_item_id: orderItemId, rating: reviewRating, content: reviewContent });
+      const created = await mallApi.createReview(orderId, { order_item_id: orderItemId, rating: reviewRating, content: reviewContent, images: reviewImages });
       setReviewedItems((current) => new Set(current).add(orderItemId));
       setReviewingItem("");
       setReviewContent("");
+      setReviewImages([]);
       setNotice(created.status === "pending" ? "评价已提交，将在审核通过后展示" : "评价发布成功，感谢反馈");
     } catch (err) {
       const message = errorText(err, "评价提交失败");
@@ -134,6 +137,20 @@ export default function MallOrderDetailPage() {
         setReviewingItem("");
       }
       setError(message);
+    }
+  }
+
+  async function uploadReviewImage(file: File | null) {
+    if (!file) return;
+    setError("");
+    setUploadingReviewImage(true);
+    try {
+      const uploaded = await mallApi.uploadReviewImage(file);
+      setReviewImages((current) => [...current, uploaded.url].slice(0, 9));
+    } catch (err) {
+      setError(errorText(err, "评价图片上传失败"));
+    } finally {
+      setUploadingReviewImage(false);
     }
   }
 
@@ -216,6 +233,11 @@ export default function MallOrderDetailPage() {
                 <div className="mall-review-form">
                   <div className="score-buttons">{[1, 2, 3, 4, 5].map((value) => <button type="button" key={value} className={reviewRating === value ? "selected" : ""} onClick={() => setReviewRating(value)} aria-label={`${value} 分`}>{value}</button>)}</div>
                   <Textarea value={reviewContent} onChange={(e) => setReviewContent(e.target.value)} placeholder="分享商品质量、使用体验或售后感受（必填）" maxLength={1000} />
+                  <div className="app-actions">
+                    <input type="file" accept="image/png,image/jpeg,image/webp,image/gif" disabled={uploadingReviewImage} onChange={(e) => { void uploadReviewImage(e.target.files?.[0] ?? null); e.target.value = ""; }} />
+                    {uploadingReviewImage ? <span className="app-small app-muted">上传中…</span> : <span className="app-small app-muted">最多 9 张图片</span>}
+                  </div>
+                  {reviewImages.length ? <div className="app-actions">{reviewImages.map((url) => <img key={url} src={url} alt="评价图片" style={{ width: 72, height: 72, objectFit: "cover", borderRadius: 10 }} />)}</div> : null}
                   <div className="app-actions" style={{ marginTop: 8 }}>
                     <Button type="button" disabled={!reviewContent.trim()} onClick={() => void submitReview(item.id)}>提交评价</Button>
                     <Button type="button" variant="secondary" onClick={() => setReviewingItem("")}>取消</Button>

@@ -246,6 +246,11 @@ export default function MallProductDetailPage() {
                 <div className="app-list-main">
                   <div><Badge tone={review.rating >= 4 ? "green" : review.rating === 3 ? "default" : "red"}>{review.rating} 星</Badge> <span className="app-small app-muted">{review.created_at ? new Date(review.created_at).toLocaleString("zh-CN") : ""}</span></div>
                   <p style={{ whiteSpace: "pre-wrap", marginTop: 6 }}>{review.content}</p>
+                  {review.images?.length ? (
+                    <div className="app-actions" style={{ marginTop: 8 }}>
+                      {review.images.map((url) => <img key={url} src={url} alt="评价图片" style={{ width: 72, height: 72, objectFit: "cover", borderRadius: 10 }} />)}
+                    </div>
+                  ) : null}
                   {review.reply ? <p className="app-small" style={{ color: "#1570ef" }}>商家回复：{review.reply}</p> : null}
                 </div>
                 <button type="button" className="app-link" style={{ border: 0, background: "none", cursor: "pointer" }} onClick={() => void mallApi.reviewHelpful(review.id).catch(() => {})}>有用 {review.helpful_count ?? 0}</button>

@@ -4,22 +4,30 @@ from __future__ import annotations
 
 from typing import Any
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, File, UploadFile
 
 from app.bootstrap.models import Account
 from app.modules.mall import (
     catalog,
     checkout,
+    content,
     favorite,
+    files,
+    live,
     logistics,
+    member,
     points,
     promotion,
+    recharge,
     refund,
     review,
     seckill,
     service,
     stock_hold,
+    wallet,
+    withdraw,
 )
+from app.modules.mall import settings as mall_settings
 from app.modules.mall.payments import PAY_METHODS, get_channel
 from app.platform.identity.auth import require_permission
 from app.shared.config import settings
@@ -28,11 +36,47 @@ from app.shared.errors import DomainError, ok
 router = APIRouter(prefix="/api/v1/mall", tags=["商城"])
 
 
+@router.get("/search")
+async def search_products(
+    keyword: str = "",
+    page: int = 1,
+    page_size: int = 20,
+    account: Account = Depends(require_permission("mall:product.read")),
+):
+    if keyword.strip():
+        await content.record_search_history(account.id, keyword)
+        await content.record_hot_search(keyword)
+    return ok(
+        await catalog.list_products(
+            q=keyword, page=page, page_size=page_size, sort="sales"
+        )
+    )
+
+
+@router.get("/search/history")
+async def search_history(
+    account: Account = Depends(require_permission("mall:product.read")),
+):
+    return ok({"items": await content.list_search_history(account.id)})
+
+
+@router.delete("/search/history")
+async def clear_search_history(
+    account: Account = Depends(require_permission("mall:product.read")),
+):
+    return ok(await content.clear_search_history(account.id))
+
+
 @router.get("/products")
 async def list_products(
     q: str = "",
     category: str = "",
     category_id: str = "",
+    brand_id: str = "",
+    is_new: bool | None = None,
+    is_best: bool | None = None,
+    is_like: bool | None = None,
+    tag: str = "",
     price_min: float | None = None,
     price_max: float | None = None,
     delivery_type: str = "",
@@ -41,11 +85,19 @@ async def list_products(
     page_size: int = 20,
     account: Account = Depends(require_permission("mall:product.read")),
 ):
+    if q.strip():
+        await content.record_hot_search(q)
+        await content.record_search_history(account.id, q)
     return ok(
         await catalog.list_products(
             q=q,
             category=category,
             category_id=category_id,
+            brand_id=brand_id,
+            is_new=is_new,
+            is_best=is_best,
+            is_like=is_like,
+            tag=tag,
             price_min=price_min,
             price_max=price_max,
             delivery_type=delivery_type,
@@ -54,6 +106,24 @@ async def list_products(
             page_size=page_size,
         )
     )
+
+
+@router.get("/products/best")
+async def best_products(
+    page: int = 1,
+    page_size: int = 20,
+    account: Account = Depends(require_permission("mall:product.read")),
+):
+    return ok(await catalog.list_products(is_best=True, sort="sales", page=page, page_size=page_size))
+
+
+@router.get("/products/host")
+async def host_products(
+    page: int = 1,
+    page_size: int = 20,
+    account: Account = Depends(require_permission("mall:product.read")),
+):
+    return ok(await catalog.list_products(is_like=True, sort="sales", page=page, page_size=page_size))
 
 
 @router.get("/products/{product_id}")
@@ -78,6 +148,14 @@ async def product_detail(
     return ok(data)
 
 
+@router.get("/products/{product_id}/share")
+async def product_share(
+    product_id: str,
+    account: Account = Depends(require_permission("mall:product.read")),
+):
+    return ok(await catalog.share_product(product_id))
+
+
 @router.get("/categories")
 async def categories(account: Account = Depends(require_permission("mall:product.read"))):
     return ok({"items": await catalog.list_categories()})
@@ -96,6 +174,91 @@ async def banners(account: Account = Depends(require_permission("mall:product.re
 @router.get("/recommends")
 async def recommends(pool: str = "featured", account: Account = Depends(require_permission("mall:product.read"))):
     return ok(await promotion.list_recommends(pool=pool))
+
+
+@router.get("/brands")
+async def brands(account: Account = Depends(require_permission("mall:product.read"))):
+    return ok({"items": await content.list_brands()})
+
+
+@router.get("/suppliers")
+async def suppliers(account: Account = Depends(require_permission("mall:product.read"))):
+    return ok({"items": await content.list_suppliers()})
+
+
+@router.get("/articles")
+async def articles(
+    category: str = "",
+    page: int = 1,
+    page_size: int = 20,
+    account: Account = Depends(require_permission("mall:product.read")),
+):
+    return ok(
+        await content.list_articles(category=category, page=page, page_size=page_size)
+    )
+
+
+@router.get("/articles/{article_id}")
+async def article_detail(
+    article_id: str, account: Account = Depends(require_permission("mall:product.read"))
+):
+    return ok(await content.get_article(article_id))
+
+
+@router.get("/policies/{policy_type}")
+async def policy_detail(
+    policy_type: str, account: Account = Depends(require_permission("mall:product.read"))
+):
+    return ok(await content.get_policy(policy_type))
+
+
+@router.get("/activity-areas")
+async def activity_areas(account: Account = Depends(require_permission("mall:product.read"))):
+    return ok({"items": await content.list_activity_areas(only_active=True)})
+
+
+@router.get("/hot-searches")
+async def hot_searches(account: Account = Depends(require_permission("mall:product.read"))):
+    return ok({"items": await content.list_hot_searches()})
+
+
+@router.get("/ads")
+async def ads(
+    position: str = "",
+    account: Account = Depends(require_permission("mall:product.read")),
+):
+    return ok({"items": await content.list_ads(position)})
+
+
+@router.get("/ad-positions")
+async def ad_positions(account: Account = Depends(require_permission("mall:product.read"))):
+    return ok({"items": await content.list_ad_positions()})
+
+
+@router.get("/content/home")
+async def content_home(account: Account = Depends(require_permission("mall:product.read"))):
+    """首页装修聚合：装修模块、生效活动专区、热搜与最新文章。"""
+    article_page = await content.list_articles(page=1, page_size=5)
+    return ok(
+        {
+            "decorations": await content.list_decorations(scene="home"),
+            "activity_areas": await content.list_activity_areas(only_active=True),
+            "hot_searches": await content.list_hot_searches(),
+            "articles": article_page["items"],
+        }
+    )
+
+
+@router.get("/live/rooms")
+async def live_rooms(account: Account = Depends(require_permission("mall:product.read"))):
+    return ok({"items": await live.list_rooms()})
+
+
+@router.get("/live/rooms/{room_id}")
+async def live_room_detail(
+    room_id: str, account: Account = Depends(require_permission("mall:product.read"))
+):
+    return ok(await live.get_room(room_id))
 
 
 @router.get("/coupons")
@@ -272,6 +435,27 @@ async def create_review(
     return ok(await review.create_review(account.id, order_id, payload))
 
 
+@router.post("/review-images/upload")
+async def upload_review_image(
+    file: UploadFile = File(...),
+    account: Account = Depends(require_permission("mall:review.write")),
+):
+    """用户评价图片上传：仅接受图片后缀，复用通用文件白名单与签名 URL。"""
+    filename = file.filename or ""
+    suffix = ("." + filename.rsplit(".", 1)[-1].lower()) if "." in filename else ""
+    if suffix not in {".png", ".jpg", ".jpeg", ".webp", ".gif"}:
+        raise DomainError("VALIDATION_ERROR", "仅支持 PNG / JPEG / WebP / GIF 图片", 422)
+    data = await file.read()
+    return ok(
+        await files.save_upload(
+            data,
+            filename=filename,
+            content_type=file.content_type or "",
+            uploader_id=account.id,
+        )
+    )
+
+
 @router.get("/products/{product_id}/reviews")
 async def product_reviews(
     product_id: str,
@@ -405,6 +589,156 @@ async def recharge_balance(
     return ok(await checkout.recharge_balance(account.id, payload.get("amount", 0)))
 
 
+@router.get("/member/profile")
+async def member_profile(account: Account = Depends(require_permission("mall:member.read"))):
+    return ok(await member.get_profile(account.id))
+
+
+@router.get("/member/levels")
+async def member_levels(account: Account = Depends(require_permission("mall:member.read"))):
+    return ok({"items": await member.get_levels()})
+
+
+@router.post("/member/pay-password")
+async def set_pay_password(
+    payload: dict[str, Any],
+    account: Account = Depends(require_permission("mall:member.write")),
+):
+    return ok(
+        await member.set_pay_password(
+            account.id,
+            str(payload.get("password") or ""),
+            str(payload.get("current_password") or ""),
+        )
+    )
+
+
+@router.post("/member/pay-password/verify")
+async def verify_pay_password(
+    payload: dict[str, Any],
+    account: Account = Depends(require_permission("mall:member.write")),
+):
+    await member.verify_pay_password(account.id, str(payload.get("password") or ""))
+    return ok({"verified": True})
+
+
+@router.get("/wallet/logs")
+async def wallet_logs(
+    asset_type: str = "",
+    page: int = 1,
+    page_size: int = 20,
+    account: Account = Depends(require_permission("mall:balance.read")),
+):
+    return ok(
+        await wallet.list_logs(
+            account.id, asset_type=asset_type, page=page, page_size=page_size
+        )
+    )
+
+
+@router.get("/pay-methods")
+async def pay_methods(
+    scene: str = "order",
+    account: Account = Depends(require_permission("mall:product.read")),
+):
+    if scene not in {"order", "recharge"}:
+        raise DomainError("VALIDATION_ERROR", "scene 只能是 order / recharge", 422)
+    return ok({"items": await mall_settings.get_pay_methods(scene=scene, enabled_only=True)})
+
+
+@router.get("/recharge/templates")
+async def recharge_templates(account: Account = Depends(require_permission("mall:balance.read"))):
+    return ok({"items": await recharge.list_templates()})
+
+
+@router.post("/recharge/orders")
+async def create_recharge_order(
+    payload: dict[str, Any],
+    account: Account = Depends(require_permission("mall:balance.recharge")),
+):
+    return ok(
+        await recharge.create_order(
+            account.id,
+            str(payload.get("template_id") or ""),
+            str(payload.get("request_id") or "").strip(),
+        )
+    )
+
+
+@router.get("/recharge/orders")
+async def my_recharge_orders(
+    status: str = "",
+    page: int = 1,
+    page_size: int = 20,
+    account: Account = Depends(require_permission("mall:balance.read")),
+):
+    return ok(
+        await recharge.list_orders(
+            account.id, status=status, page=page, page_size=page_size
+        )
+    )
+
+
+@router.post("/recharge/orders/{recharge_id}/pay")
+async def pay_recharge_order(
+    recharge_id: str,
+    payload: dict[str, Any],
+    account: Account = Depends(require_permission("mall:balance.recharge")),
+):
+    return ok(
+        await recharge.pay_order(
+            account.id, recharge_id, str(payload.get("method") or "").strip()
+        )
+    )
+
+
+@router.post("/recharge/orders/{recharge_id}/cancel")
+async def cancel_recharge_order(
+    recharge_id: str,
+    account: Account = Depends(require_permission("mall:balance.recharge")),
+):
+    return ok(await recharge.cancel_order(account.id, recharge_id))
+
+
+@router.get("/withdrawals")
+async def my_withdrawals(
+    status: str = "",
+    page: int = 1,
+    page_size: int = 20,
+    account: Account = Depends(require_permission("mall:withdraw.write")),
+):
+    return ok(
+        await withdraw.list_requests(
+            account.id, status=status, page=page, page_size=page_size
+        )
+    )
+
+
+@router.post("/withdrawals")
+async def apply_withdrawal(
+    payload: dict[str, Any],
+    account: Account = Depends(require_permission("mall:withdraw.write")),
+):
+    return ok(
+        await withdraw.apply(
+            account.id,
+            payload.get("amount", 0),
+            pay_password=str(payload.get("pay_password") or ""),
+            channel=str(payload.get("channel") or "manual"),
+            account_info=str(payload.get("account_info") or ""),
+            request_id=str(payload.get("request_id") or "").strip(),
+        )
+    )
+
+
+@router.post("/withdrawals/{request_id}/cancel")
+async def cancel_withdrawal(
+    request_id: str,
+    account: Account = Depends(require_permission("mall:withdraw.write")),
+):
+    return ok(await withdraw.cancel(account.id, request_id))
+
+
 @router.post("/payments/callback")
 async def payment_callback(payload: dict[str, Any]):
     """支付网关异步回调（免登录，验签准入）：pending 流水验签后推进订单支付。
@@ -415,9 +749,19 @@ async def payment_callback(payload: dict[str, Any]):
     channel = get_channel(method)
     if not channel.verify_callback(payload, str(payload.get("sign") or "")):
         raise DomainError("MALL_PAYMENT_SIGN_INVALID", "回调验签失败", 403)
-    result = await checkout.settle_gateway_callback(
-        str(payload.get("order_no") or ""),
-        method,
-        str(payload.get("txn_id") or ""),
-    )
+    order_no = str(payload.get("order_no") or "")
+    if order_no.startswith("RC"):
+        result = await recharge.settle_payment(
+            order_no,
+            method,
+            str(payload.get("txn_id") or ""),
+            amount=payload.get("amount"),
+        )
+    else:
+        result = await checkout.settle_gateway_callback(
+            order_no,
+            method,
+            str(payload.get("txn_id") or ""),
+            amount=payload.get("amount"),
+        )
     return ok(result)

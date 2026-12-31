@@ -11,8 +11,8 @@ from typing import Any
 from sqlalchemy import delete, func, or_, select, update
 
 from app.bootstrap.models import CartItem, Order, OrderItem, Product
-from app.modules.mall import catalog, notify, states
-from app.modules.mall.models import AccountBalance, Payment, ProductSku
+from app.modules.mall import catalog, notify, states, wallet
+from app.modules.mall.models import Payment, ProductSku
 from app.modules.mall.money import money
 from app.shared.db import SessionLocal, utcnow, utcnow_iso
 from app.shared.errors import DomainError
@@ -283,12 +283,13 @@ async def refund_order(order_id: str, reason: str = "") -> dict[str, Any]:
                 payment.status = "refunded"
                 payment.refunded_at = utcnow()
             if order.pay_method == "balance" and refund_amount > 0:
-                balance = await db.scalar(select(AccountBalance).where(AccountBalance.account_id == order.account_id))
-                if not balance:
-                    balance = AccountBalance(account_id=order.account_id)
-                    db.add(balance)
-                    await db.flush()
-                balance.balance = money(balance.balance) + refund_amount
+                await wallet.apply_balance_change(
+                    db,
+                    order.account_id,
+                    refund_amount,
+                    reason="order_refund",
+                    ref_id=f"order_refund:{order.id}",
+                )
             await db.flush()
             order_data = model_dict(order)
 
@@ -325,6 +326,10 @@ async def create_sku(product_id: str, payload: dict[str, Any]) -> dict[str, Any]
             duplicated = await db.scalar(select(ProductSku.id).where(ProductSku.code == code))
             if duplicated:
                 raise DomainError("MALL_SKU_CODE_DUPLICATED", "规格编码已存在", 409)
+            spec_value_ids, spec_value_text = await catalog.resolve_sku_spec_values(
+                db, product.id, payload.get("spec_value_ids")
+            )
+            await catalog.ensure_unique_sku_combo(db, product.id, spec_value_ids)
             max_order = await db.scalar(
                 select(func.max(ProductSku.sort_order)).where(ProductSku.product_id == product.id)
             )
@@ -338,6 +343,8 @@ async def create_sku(product_id: str, payload: dict[str, Any]) -> dict[str, Any]
                 status=str(payload.get("status") or catalog.STATUS_ON),
                 sort_order=int(payload.get("sort_order", (max_order or 0) + 1)),
                 image_url=str(payload.get("image_url") or ""),
+                spec_value_ids=spec_value_ids or None,
+                spec_value_text=spec_value_text,
             )
             db.add(sku)
             await db.flush()
@@ -355,6 +362,8 @@ async def create_sku(product_id: str, payload: dict[str, Any]) -> dict[str, Any]
                 "status": sku.status,
                 "sort_order": sku.sort_order,
                 "image_url": sku.image_url or "",
+                "spec_value_ids": list(sku.spec_value_ids or []),
+                "spec_value_text": sku.spec_value_text or "",
             }
 
 
@@ -390,6 +399,15 @@ async def update_sku(sku_id: str, payload: dict[str, Any]) -> dict[str, Any]:
                 sku.sort_order = int(payload.get("sort_order", sku.sort_order))
             if "image_url" in payload:
                 sku.image_url = str(payload.get("image_url") or "")
+            if "spec_value_ids" in payload:
+                spec_value_ids, spec_value_text = await catalog.resolve_sku_spec_values(
+                    db, sku.product_id, payload.get("spec_value_ids")
+                )
+                await catalog.ensure_unique_sku_combo(
+                    db, sku.product_id, spec_value_ids, exclude_sku_id=sku.id
+                )
+                sku.spec_value_ids = spec_value_ids or None
+                sku.spec_value_text = spec_value_text
             await catalog.sync_product_aggregate(db, sku.product_id)
             await db.flush()
             await db.refresh(sku)
@@ -404,6 +422,8 @@ async def update_sku(sku_id: str, payload: dict[str, Any]) -> dict[str, Any]:
                 "status": sku.status,
                 "sort_order": sku.sort_order,
                 "image_url": sku.image_url or "",
+                "spec_value_ids": list(sku.spec_value_ids or []),
+                "spec_value_text": sku.spec_value_text or "",
             }
 
 

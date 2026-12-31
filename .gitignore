@@ -31,4 +31,8 @@ docs/analysis/
 docs/interview/
 docs/knowledge/
 docs/plan/
+docs/dev/
 docs/README.md
+docs/guide/
+docs/test/
+docs/check_links.py

@@ -247,8 +247,14 @@ async def create_seckill_order(
 
             price = money(item.seckill_price)
             resolved = [{"product": product, "sku": sku, "quantity": quantity, "price": price, "subtotal": money(price * quantity)}]
-            # 秒杀不与优惠券叠加，quote 仅算总额
-            quote = await pricing.quote_order(db, account_id, resolved, user_coupon_id="")
+            # 秒杀价已是活动底价，不与优惠券或会员折扣叠加
+            quote = await pricing.quote_order(
+                db,
+                account_id,
+                resolved,
+                user_coupon_id="",
+                use_member_discount=False,
+            )
 
             receiver_name = receiver_phone = receiver_address = ""
             if address_id:

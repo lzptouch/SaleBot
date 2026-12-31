@@ -18,6 +18,8 @@ export type MallSku = {
   status: string;
   image_url?: string;
   sort_order?: number;
+  spec_value_ids?: string[];
+  spec_value_text?: string;
 };
 
 export type MallProduct = {
@@ -49,6 +51,21 @@ export type MallProduct = {
   detail?: string;
   published_at?: string | null;
   skus?: MallSku[];
+  brand_id?: string;
+  supplier_id?: string;
+  tags?: string[];
+  video_url?: string;
+  is_new?: boolean;
+  is_best?: boolean;
+  is_like?: boolean;
+  virtual_sales?: number;
+  virtual_views?: number;
+  specs?: Array<{
+    id: string;
+    name: string;
+    sort_order?: number;
+    values: Array<{ id: string; value: string; sort_order?: number }>;
+  }>;
 };
 
 export type MallCartItem = {

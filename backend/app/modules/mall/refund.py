@@ -19,8 +19,8 @@ from typing import Any
 from sqlalchemy import func, select
 
 from app.bootstrap.models import Order, OrderItem, Payment
-from app.modules.mall import states
-from app.modules.mall.models import AccountBalance, MallRefundRequest
+from app.modules.mall import states, wallet
+from app.modules.mall.models import MallRefundRequest
 from app.modules.mall.money import money
 from app.shared.db import SessionLocal, gen_id, utcnow
 from app.shared.errors import DomainError
@@ -255,12 +255,13 @@ async def _execute_refund(db, request: MallRefundRequest) -> None:
         select(Payment).where(Payment.order_id == order.id, Payment.status == "success").order_by(Payment.paid_at.desc()).limit(1)
     )
     if order.pay_method == "balance" and payment:
-        balance = await db.scalar(select(AccountBalance).where(AccountBalance.account_id == order.account_id))
-        if not balance:
-            balance = AccountBalance(account_id=order.account_id)
-            db.add(balance)
-            await db.flush()
-        balance.balance = money(balance.balance) + amount
+        await wallet.apply_balance_change(
+            db,
+            order.account_id,
+            amount,
+            reason="refund",
+            ref_id=f"refund:{request.id}",
+        )
         # 原路退回：原支付流水标记 refunded，另记一条退款流水留痕
         payment.status = "refunded"
         payment.refunded_at = utcnow()

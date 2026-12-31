@@ -27,7 +27,23 @@ def known_image_keys() -> set[str]:
 
 # 实施计划里声明、尚未创建的新文件。计划文档引用这些路径是预期行为，
 # 不算「文档与代码漂移」；文件真正落地后从本清单移除即可。
-PLANNED_PATHS: set[str] = set()
+PLANNED_PATHS: set[str] = {
+    # 商城功能对齐 shop 计划（docs/dev/商城/02-商城功能对齐计划）中声明的待实现模块。
+    "app/modules/mall/activity.py",
+    "app/modules/mall/after_sale.py",
+    "app/modules/mall/distribution.py",
+    "app/modules/mall/fulfillment.py",
+    "app/modules/mall/idempotency.py",
+    "app/modules/mall/pickup.py",
+    "app/modules/mall/printing.py",
+    "app/modules/mall/refund_flow.py",
+    "app/modules/mall/region.py",
+    "app/modules/mall/rollback.py",
+    "app/modules/mall/stats.py",
+    "app/modules/mall/team.py",
+    "app/modules/mall/transfer.py",
+    "app/modules/platform/sms.py",
+}
 
 
 def main() -> int:

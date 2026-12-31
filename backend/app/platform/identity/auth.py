@@ -33,6 +33,7 @@ ROLE_PERMISSIONS: dict[str, set[str]] = {
         "mall:balance.read", "mall:balance.recharge",
         "mall:coupon.read", "mall:coupon.claim", "mall:address.read", "mall:address.write",
         "mall:review.write", "mall:favorite.write", "mall:refund.write",
+        "mall:member.read", "mall:member.write", "mall:withdraw.write",
     },
     "agent": {
         "account:self.read", "account:self.write", "service:queue.read",

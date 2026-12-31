@@ -15,7 +15,6 @@ from typing import Any
 
 from sqlalchemy import func, select, update
 from sqlalchemy.dialects.mysql import insert as mysql_insert
-from sqlalchemy.exc import IntegrityError
 
 from app.bootstrap.models import Payment
 from app.modules.mall.models import MallPointAccount, MallPointFlow
@@ -112,32 +111,56 @@ async def _account(db, account_id: str, *, lock: bool = False) -> MallPointAccou
     return account
 
 
+async def grant_in_session(
+    db, account_id: str, change: int, *, reason: str, ref_id: str
+) -> dict[str, Any] | None:
+    """在调用方事务内发放/回补积分（change 可为负）；同一 ref_id 幂等。"""
+    if change == 0:
+        return None
+    account = await _account(db, account_id, lock=True)
+    # 幂等前置判定：同一 ref_id 已发放过直接返回当前余额
+    existing = await db.scalar(
+        select(MallPointFlow.id).where(
+            MallPointFlow.account_id == account_id, MallPointFlow.ref_id == ref_id
+        )
+    )
+    if existing:
+        return {
+            "balance": int(account.balance or 0),
+            "change": 0,
+            "reason": reason,
+            "ref_id": ref_id,
+            "idempotent": True,
+        }
+    balance = int(account.balance or 0) + change
+    if balance < 0:
+        raise DomainError("MALL_POINTS_NOT_ENOUGH", "积分余额不足", 409)
+    account.balance = balance
+    if change > 0:
+        account.total_earned = int(account.total_earned or 0) + change
+    db.add(
+        MallPointFlow(
+            id=gen_id("pflw"),
+            account_id=account_id,
+            change=change,
+            balance_after=balance,
+            reason=reason,
+            ref_id=ref_id,
+        )
+    )
+    await db.flush()
+    return {"balance": balance, "change": change, "reason": reason, "ref_id": ref_id}
+
+
 async def grant(account_id: str, change: int, *, reason: str, ref_id: str) -> dict[str, Any] | None:
-    """发放/回补积分（change 可为负）。流水 ref_id 幂等：重复提交返回 None。"""
+    """发放/回补积分（change 可为负）。流水 ref_id 幂等：重复提交返回当前余额。"""
     if change == 0:
         return None
     async with SessionLocal() as db:
         async with db.begin():
-            account = await _account(db, account_id, lock=True)
-            # 幂等前置判定：同一 ref_id 已发放过直接返回当前余额
-            existing = await db.scalar(
-                select(MallPointFlow.id).where(MallPointFlow.account_id == account_id, MallPointFlow.ref_id == ref_id)
+            return await grant_in_session(
+                db, account_id, change, reason=reason, ref_id=ref_id
             )
-            if existing:
-                return {"balance": int(account.balance or 0), "change": 0, "reason": reason, "ref_id": ref_id, "idempotent": True}
-            balance = int(account.balance or 0) + change
-            if balance < 0:
-                raise DomainError("MALL_POINTS_NOT_ENOUGH", "积分余额不足", 409)
-            account.balance = balance
-            if change > 0:
-                account.total_earned = int(account.total_earned or 0) + change
-            db.add(MallPointFlow(id=gen_id("pflw"), account_id=account_id, change=change, balance_after=balance, reason=reason, ref_id=ref_id))
-            try:
-                await db.flush()
-            except IntegrityError:
-                # 并发下已被同 ref_id 抢先插入：视为已发放
-                return None
-            return {"balance": balance, "change": change, "reason": reason, "ref_id": ref_id}
 
 
 async def deduct(account_id: str, points: int, *, reason: str, ref_id: str) -> int:
@@ -238,6 +261,7 @@ __all__ = [
     "get_config",
     "save_config",
     "grant",
+    "grant_in_session",
     "deduct",
     "reward_for_payment",
     "redeem_discount",

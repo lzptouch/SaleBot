@@ -25,9 +25,9 @@ ALLOWED_CROSS_MODULE = {
     ("service", "vision.chat_ocr"),
     ("sales", "service.message"),
     # 商城域：既有 product / order / cart_item 四表的 ORM 定义仍物理位于 sales 域
-    # （见 docs/plan 商城计划 §6.2）。商城是独立业务域，不依赖销售 / 客服的实现。
+    # （见 docs/analysis/历史 商城计划 §6.2）。商城是独立业务域，不依赖销售 / 客服的实现。
     ("mall", "sales.models"),
-    # P0 商城×AI 双域联动（见 docs/plan/mall-benchmark-and-feature-plan §5.1~5.2）：
+    # P0 商城×AI 双域联动（见 docs/analysis/历史/商城对标与功能计划 §5.1~5.2）：
     # 销售/客服域只读取商城快照并复用下单编排，禁止写商城表。
     ("sales", "mall.search"),    # 检索式推荐公共契约（统一商品卡）
     ("sales", "mall.checkout"),  # 对话式下单编排复用（条件扣库存 + 幂等）

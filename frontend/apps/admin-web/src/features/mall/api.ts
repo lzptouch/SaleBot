@@ -166,6 +166,201 @@ export const adminMallApi = {
   remindConfig: () => api.get<{ cart_remind_enabled: boolean; repurchase_remind_enabled: boolean }>("/admin/mall/remind-config"),
   saveRemindConfig: (body: { cart_remind_enabled: boolean; repurchase_remind_enabled: boolean }) =>
     api.put<unknown>("/admin/mall/remind-config", body),
+  members: (keyword = "", page = 1) =>
+    api.get<Paged<MallMember>>(`/admin/mall/members${query({ keyword, page, page_size: 20 })}`),
+  memberLevels: () => api.get<{ items: MallMemberLevel[] }>("/admin/mall/member/levels"),
+  adjustMember: (accountId: string, body: { growth_delta?: number; level_id?: string; group_id?: string }) =>
+    api.post<MallMemberProfile>(`/admin/mall/members/${encodeURIComponent(accountId)}/adjust`, body),
+  accountLogs: (params: { account_id?: string; asset_type?: string; page?: number } = {}) =>
+    api.get<Paged<MallAccountLog>>(`/admin/mall/account-logs${query({ ...params, page_size: 20 })}`),
+  payMethods: () => api.get<{ items: MallPayMethod[] }>("/admin/mall/pay-methods"),
+  savePayMethods: (methods: MallPayMethod[]) =>
+    api.put<{ items: MallPayMethod[] }>("/admin/mall/pay-methods", { methods }),
+  rechargeTemplates: () => api.get<{ items: MallRechargeTemplate[] }>("/admin/mall/recharge/templates"),
+  createRechargeTemplate: (body: Partial<MallRechargeTemplate> & { title: string; amount: number }) =>
+    api.post<MallRechargeTemplate>("/admin/mall/recharge/templates", body),
+  updateRechargeTemplate: (id: string, body: Partial<MallRechargeTemplate>) =>
+    api.patch<MallRechargeTemplate>(`/admin/mall/recharge/templates/${encodeURIComponent(id)}`, body),
+  rechargeOrders: (params: { status?: string; page?: number } = {}) =>
+    api.get<Paged<MallRechargeOrder>>(`/admin/mall/recharge/orders${query({ ...params, page_size: 20 })}`),
+  withdrawals: (params: { status?: string; page?: number } = {}) =>
+    api.get<Paged<MallWithdrawRequest>>(`/admin/mall/withdrawals${query({ ...params, page_size: 20 })}`),
+  reviewWithdrawal: (id: string, body: { action: "approve" | "reject"; note?: string }) =>
+    api.post<MallWithdrawRequest>(`/admin/mall/withdrawals/${encodeURIComponent(id)}/review`, body),
+  payWithdrawal: (id: string, note: string) =>
+    api.post<MallWithdrawRequest>(`/admin/mall/withdrawals/${encodeURIComponent(id)}/pay`, { note }),
+  withdrawConfig: () => api.get<{ enabled: boolean; min_amount: number; max_amount: number; fee_rate: number; channels: string[] }>("/admin/mall/withdraw-config"),
+  saveWithdrawConfig: (body: { enabled: boolean; min_amount: number; max_amount: number; fee_rate: number; channels: string[] }) =>
+    api.put<unknown>("/admin/mall/withdraw-config", body),
+  contentBrands: () => api.get<{ items: MallContentBrand[] }>("/admin/mall/content/brands"),
+  createContentBrand: (body: { name: string; logo?: string; description?: string }) =>
+    api.post<MallContentBrand>("/admin/mall/content/brands", body),
+  deleteContentBrand: (id: string) =>
+    api.delete<{ id: string; deleted: boolean }>(`/admin/mall/content/brands/${encodeURIComponent(id)}`),
+  contentSuppliers: () => api.get<{ items: MallContentSupplier[] }>("/admin/mall/content/suppliers"),
+  createContentSupplier: (body: { name: string; contact?: string; phone?: string }) =>
+    api.post<MallContentSupplier>("/admin/mall/content/suppliers", body),
+  contentPolicies: () => api.get<{ items: MallContentPolicy[] }>("/admin/mall/content/policies"),
+  saveContentPolicy: (body: { type: string; title: string; content: string; status?: string }) =>
+    api.post<MallContentPolicy>("/admin/mall/content/policies", body),
+  contentActivityAreas: () => api.get<{ items: MallContentActivityArea[] }>("/admin/mall/content/activity-areas"),
+  createContentActivityArea: (body: { title: string; subtitle?: string; product_ids: string[] }) =>
+    api.post<MallContentActivityArea>("/admin/mall/content/activity-areas", body),
+  deleteContentActivityArea: (id: string) =>
+    api.delete<{ id: string; deleted: boolean }>(`/admin/mall/content/activity-areas/${encodeURIComponent(id)}`),
+  contentAdPositions: () => api.get<{ items: Array<{ id: string; code: string; name: string; scene: string; status: string }> }>("/admin/mall/content/ad-positions"),
+  createContentAdPosition: (body: { code: string; name: string; scene?: string }) =>
+    api.post<{ id: string; code: string; name: string; scene: string; status: string }>("/admin/mall/content/ad-positions", body),
+  contentAds: () => api.get<{ items: Array<{ id: string; name: string; position_id: string; position_name: string; image_url: string; status: string }> }>("/admin/mall/content/ads"),
+  createContentAd: (body: { position_id: string; name: string; image_url: string }) =>
+    api.post<{ id: string; name: string; position_id: string; image_url: string; status: string }>("/admin/mall/content/ads", body),
+  contentArticles: (page = 1) => api.get<Paged<MallContentArticle>>(`/admin/mall/content/articles?page=${page}&page_size=20`),
+  createContentArticle: (body: Partial<MallContentArticle> & { title: string; content: string }) =>
+    api.post<MallContentArticle>("/admin/mall/content/articles", body),
+  updateContentArticle: (id: string, body: Partial<MallContentArticle>) =>
+    api.patch<MallContentArticle>(`/admin/mall/content/articles/${encodeURIComponent(id)}`, body),
+  deleteContentArticle: (id: string) =>
+    api.delete<{ id: string; deleted: boolean }>(`/admin/mall/content/articles/${encodeURIComponent(id)}`),
+  contentDecorations: () => api.get<{ items: MallContentDecoration[] }>("/admin/mall/content/decorations"),
+  createContentDecoration: (body: { title: string; scene?: string; items: unknown[] }) =>
+    api.post<MallContentDecoration>("/admin/mall/content/decorations", body),
+  deleteContentDecoration: (id: string) =>
+    api.delete<{ id: string; deleted: boolean }>(`/admin/mall/content/decorations/${encodeURIComponent(id)}`),
+  contentLiveRooms: () => api.get<{ items: MallLiveRoom[] }>("/admin/mall/content/live/rooms"),
+  createContentLiveRoom: (body: Partial<MallLiveRoom> & { title: string; product_ids?: string[] }) =>
+    api.post<MallLiveRoom>("/admin/mall/content/live/rooms", body),
+  deleteContentLiveRoom: (id: string) =>
+    api.delete<{ id: string; deleted: boolean }>(`/admin/mall/content/live/rooms/${encodeURIComponent(id)}`),
+  contentFiles: (page = 1) => api.get<Paged<MallContentFile>>(`/admin/mall/content/files?page=${page}&page_size=20`),
+  uploadContentFile: (file: File, categoryId = "") =>
+    api.upload<MallContentFile>("/admin/mall/content/files/upload", file, { category_id: categoryId }),
+  deleteContentFile: (id: string) =>
+    api.delete<{ id: string; deleted: boolean }>(`/admin/mall/content/files/${encodeURIComponent(id)}?remove_physical=true`),
+};
+
+export type MallContentBrand = { id: string; name: string; logo: string; description: string; status: string };
+export type MallContentSupplier = { id: string; name: string; contact: string; phone: string; status: string };
+export type MallContentPolicy = { id: string; type: string; title: string; content: string; status: string };
+export type MallContentActivityArea = {
+  id: string;
+  title: string;
+  subtitle: string;
+  status: string;
+  products: Array<{ id: string; title: string }>;
+};
+export type MallContentArticle = {
+  id: string;
+  title: string;
+  category: string;
+  cover_url: string;
+  summary: string;
+  content: string;
+  status: string;
+  published_at?: string;
+};
+export type MallContentDecoration = { id: string; scene: string; title: string; status: string; items: unknown[] };
+export type MallLiveRoom = {
+  id: string;
+  title: string;
+  cover_url: string;
+  room_id: string;
+  room_url: string;
+  anchor_name: string;
+  status: string;
+  products?: unknown[];
+};
+export type MallContentFile = {
+  id: string;
+  filename: string;
+  url: string;
+  mime: string;
+  size: number;
+  category_id: string;
+};
+
+export type MallMemberLevel = {
+  id: string;
+  name: string;
+  growth_threshold: number;
+  discount_rate: number;
+  status: string;
+  benefits?: string[];
+};
+
+export type MallMemberProfile = {
+  account_id: string;
+  growth_value: number;
+  level: MallMemberLevel | null;
+  total_consume: number;
+  pay_password_set: boolean;
+};
+
+export type MallMember = {
+  account_id: string;
+  username: string;
+  display_name: string;
+  phone: string;
+  growth_value: number;
+  level_id: string;
+  level_name: string;
+  discount_rate: number;
+  total_consume: number;
+  pay_password_set: boolean;
+};
+
+export type MallAccountLog = {
+  id: string;
+  account_id: string;
+  asset_type: string;
+  change: number;
+  balance_after: number;
+  reason: string;
+  created_at?: string;
+};
+
+export type MallPayMethod = {
+  code: string;
+  name: string;
+  enabled: boolean;
+  sort_order: number;
+  scenes: string[];
+  description: string;
+};
+
+export type MallRechargeTemplate = {
+  id: string;
+  title: string;
+  amount: number;
+  bonus_amount: number;
+  points_bonus: number;
+  growth_bonus: number;
+  status: string;
+};
+
+export type MallRechargeOrder = {
+  id: string;
+  recharge_no: string;
+  amount: number;
+  bonus_amount: number;
+  total_credit: number;
+  status: string;
+  pay_method: string;
+  account_id: string;
+  created_at?: string;
+};
+
+export type MallWithdrawRequest = {
+  id: string;
+  withdraw_no: string;
+  account_id: string;
+  amount: number;
+  fee_amount: number;
+  actual_amount: number;
+  channel: string;
+  account_info: string;
+  status: string;
+  reviewer_note?: string;
+  created_at?: string;
 };
 
 export type MallRefundRequest = {

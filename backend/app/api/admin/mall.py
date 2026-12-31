@@ -4,12 +4,31 @@ from __future__ import annotations
 
 from typing import Any
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, File, Form, UploadFile
 from sqlalchemy import select
 
 from app.bootstrap.models import Account, Product
-from app.modules.mall import catalog, hot, notify, points, promotion, refund, remind, review, seckill, service
-from app.modules.mall.models import ProductSku
+from app.modules.mall import (
+    catalog,
+    content,
+    files,
+    hot,
+    live,
+    member,
+    notify,
+    points,
+    promotion,
+    recharge,
+    refund,
+    remind,
+    review,
+    seckill,
+    service,
+    wallet,
+    withdraw,
+)
+from app.modules.mall import settings as mall_settings
+from app.modules.mall.models import MallBrand, MallSupplier, ProductSku
 from app.modules.mall.money import money
 from app.platform.audit.service import audit
 from app.platform.identity.auth import require_permission
@@ -25,8 +44,10 @@ async def list_products(
     q: str = "",
     category: str = "",
     category_id: str = "",
+    brand_id: str = "",
     page: int = 1,
     page_size: int = 20,
+    include_recycled: bool = False,
     account: Account = Depends(require_permission("mall:product.manage")),
 ):
     return ok(
@@ -34,9 +55,11 @@ async def list_products(
             q=q,
             category=category,
             category_id=category_id,
+            brand_id=brand_id,
             page=page,
             page_size=page_size,
             include_off=True,
+            include_recycled=include_recycled,
         )
     )
 
@@ -52,9 +75,22 @@ async def create_product(
     price = money(payload.get("price", 0))
     delivery_type = str(payload.get("delivery_type") or "virtual")
     skus = payload.get("skus") or []
+    brand_id = str(payload.get("brand_id") or "").strip()
+    supplier_id = str(payload.get("supplier_id") or "").strip()
+    tags = payload.get("tags")
+    if tags is not None and not isinstance(tags, list):
+        raise DomainError("VALIDATION_ERROR", "tags 必须为数组", 422)
+    virtual_sales = int(payload.get("virtual_sales") or 0)
+    virtual_views = int(payload.get("virtual_views") or 0)
+    if virtual_sales < 0 or virtual_views < 0:
+        raise DomainError("VALIDATION_ERROR", "虚拟销量/浏览量不能为负数", 422)
 
     async with SessionLocal() as db:
         async with db.begin():
+            if brand_id and await db.get(MallBrand, brand_id) is None:
+                raise DomainError("MALL_BRAND_NOT_FOUND", "品牌不存在", 422)
+            if supplier_id and await db.get(MallSupplier, supplier_id) is None:
+                raise DomainError("MALL_SUPPLIER_NOT_FOUND", "供应商不存在", 422)
             product = Product(
                 sku=str(payload.get("sku") or "").strip() or f"SPU-{title[:16]}",
                 title=title,
@@ -63,6 +99,15 @@ async def create_product(
                 category_id=str(payload.get("category_id") or ""),
                 image_url=str(payload.get("image_url") or ""),
                 gallery=payload.get("gallery"),
+                brand_id=brand_id,
+                supplier_id=supplier_id,
+                tags=[str(item)[:32] for item in (tags or [])][:20],
+                video_url=str(payload.get("video_url") or "")[:512],
+                is_new=bool(payload.get("is_new", False)),
+                is_best=bool(payload.get("is_best", False)),
+                is_like=bool(payload.get("is_like", False)),
+                virtual_sales=virtual_sales,
+                virtual_views=virtual_views,
                 price=price,
                 min_price=price,
                 stock=0,
@@ -117,6 +162,32 @@ async def update_product(
             for field in ("title", "subtitle", "category", "image_url", "description", "detail", "vendor", "delivery_type", "category_id"):
                 if field in payload:
                     setattr(product, field, str(payload.get(field) or ""))
+            if "brand_id" in payload:
+                brand_id = str(payload.get("brand_id") or "").strip()
+                if brand_id and await db.get(MallBrand, brand_id) is None:
+                    raise DomainError("MALL_BRAND_NOT_FOUND", "品牌不存在", 422)
+                product.brand_id = brand_id
+            if "supplier_id" in payload:
+                supplier_id = str(payload.get("supplier_id") or "").strip()
+                if supplier_id and await db.get(MallSupplier, supplier_id) is None:
+                    raise DomainError("MALL_SUPPLIER_NOT_FOUND", "供应商不存在", 422)
+                product.supplier_id = supplier_id
+            if "tags" in payload:
+                tags = payload.get("tags")
+                if tags is not None and not isinstance(tags, list):
+                    raise DomainError("VALIDATION_ERROR", "tags 必须为数组", 422)
+                product.tags = [str(item)[:32] for item in (tags or [])][:20]
+            if "video_url" in payload:
+                product.video_url = str(payload.get("video_url") or "")[:512]
+            for flag in ("is_new", "is_best", "is_like"):
+                if flag in payload:
+                    setattr(product, flag, bool(payload.get(flag)))
+            for field in ("virtual_sales", "virtual_views"):
+                if field in payload:
+                    value = int(payload.get(field) or 0)
+                    if value < 0:
+                        raise DomainError("VALIDATION_ERROR", "虚拟销量/浏览量不能为负数", 422)
+                    setattr(product, field, value)
             if "status" in payload:
                 product.status = str(payload.get("status") or "draft")
             if "price" in payload:
@@ -656,3 +727,549 @@ async def refund_auto_rule_put(payload: dict[str, Any], account: Account = Depen
     from app.modules.mall import refund
 
     return ok(await refund.save_auto_rule(payload, account.id))
+
+
+@router.get("/members")
+async def admin_members(
+    keyword: str = "",
+    page: int = 1,
+    page_size: int = 20,
+    account: Account = Depends(require_permission("mall:member.manage")),
+):
+    return ok(await member.list_members(keyword=keyword, page=page, page_size=page_size))
+
+
+@router.get("/member/levels")
+async def admin_member_levels(
+    account: Account = Depends(require_permission("mall:member.manage")),
+):
+    return ok({"items": await member.get_levels(admin=True)})
+
+
+@router.post("/member/levels")
+async def admin_create_member_level(
+    payload: dict[str, Any],
+    account: Account = Depends(require_permission("mall:member.manage")),
+):
+    result = await member.save_level(payload=payload)
+    await audit(account.id, account.primary_role, "mall.member.level.create", "mall_member_level", result["id"], after=result)
+    return ok(result)
+
+
+@router.patch("/member/levels/{level_id}")
+async def admin_update_member_level(
+    level_id: str,
+    payload: dict[str, Any],
+    account: Account = Depends(require_permission("mall:member.manage")),
+):
+    result = await member.save_level(level_id=level_id, payload=payload)
+    await audit(account.id, account.primary_role, "mall.member.level.update", "mall_member_level", level_id, after=result)
+    return ok(result)
+
+
+@router.post("/members/{account_id}/adjust")
+async def admin_adjust_member(
+    account_id: str,
+    payload: dict[str, Any],
+    account: Account = Depends(require_permission("mall:member.manage")),
+):
+    result = await member.adjust_member(
+        account_id,
+        growth_delta=int(payload.get("growth_delta") or 0),
+        level_id=str(payload.get("level_id") or ""),
+        group_id=str(payload.get("group_id") or ""),
+    )
+    await audit(account.id, account.primary_role, "mall.member.adjust", "mall_member_profile", account_id, after=result)
+    return ok(result)
+
+
+@router.get("/account-logs")
+async def admin_account_logs(
+    account_id: str = "",
+    asset_type: str = "",
+    page: int = 1,
+    page_size: int = 20,
+    account: Account = Depends(require_permission("mall:finance.read")),
+):
+    return ok(
+        await wallet.list_logs(
+            account_id,
+            all_accounts=not bool(account_id),
+            asset_type=asset_type,
+            page=page,
+            page_size=page_size,
+        )
+    )
+
+
+@router.get("/pay-methods")
+async def admin_pay_methods(
+    account: Account = Depends(require_permission("mall:config.manage")),
+):
+    return ok({"items": await mall_settings.get_pay_methods()})
+
+
+@router.put("/pay-methods")
+async def admin_save_pay_methods(
+    payload: dict[str, Any],
+    account: Account = Depends(require_permission("mall:config.manage")),
+):
+    result = await mall_settings.save_pay_methods(payload)
+    await audit(account.id, account.primary_role, "mall.pay_methods.update", "system_config", mall_settings.CONFIG_KEY, after=result)
+    return ok({"items": result})
+
+
+@router.get("/recharge/templates")
+async def admin_recharge_templates(
+    account: Account = Depends(require_permission("mall:recharge.manage")),
+):
+    return ok({"items": await recharge.list_templates(admin=True)})
+
+
+@router.post("/recharge/templates")
+async def admin_create_recharge_template(
+    payload: dict[str, Any],
+    account: Account = Depends(require_permission("mall:recharge.manage")),
+):
+    result = await recharge.save_template(payload=payload)
+    await audit(account.id, account.primary_role, "mall.recharge.template.create", "mall_recharge_template", result["id"], after=result)
+    return ok(result)
+
+
+@router.patch("/recharge/templates/{template_id}")
+async def admin_update_recharge_template(
+    template_id: str,
+    payload: dict[str, Any],
+    account: Account = Depends(require_permission("mall:recharge.manage")),
+):
+    result = await recharge.save_template(template_id=template_id, payload=payload)
+    await audit(account.id, account.primary_role, "mall.recharge.template.update", "mall_recharge_template", template_id, after=result)
+    return ok(result)
+
+
+@router.get("/recharge/orders")
+async def admin_recharge_orders(
+    status: str = "",
+    page: int = 1,
+    page_size: int = 20,
+    account: Account = Depends(require_permission("mall:recharge.manage")),
+):
+    return ok(await recharge.list_orders("", status=status, page=page, page_size=page_size, admin_view=True))
+
+
+@router.get("/withdrawals")
+async def admin_withdrawals(
+    status: str = "",
+    page: int = 1,
+    page_size: int = 20,
+    account: Account = Depends(require_permission("mall:withdraw.manage")),
+):
+    return ok(await withdraw.list_requests("", status=status, page=page, page_size=page_size, admin_view=True))
+
+
+@router.post("/withdrawals/{request_id}/review")
+async def admin_review_withdrawal(
+    request_id: str,
+    payload: dict[str, Any],
+    account: Account = Depends(require_permission("mall:withdraw.manage")),
+):
+    action = str(payload.get("action") or "")
+    result = await withdraw.review(
+        request_id,
+        action,
+        reviewer_id=account.id,
+        note=str(payload.get("note") or ""),
+    )
+    await audit(account.id, account.primary_role, f"mall.withdraw.{action}", "mall_withdraw_request", request_id, after=result)
+    return ok(result)
+
+
+@router.post("/withdrawals/{request_id}/pay")
+async def admin_pay_withdrawal(
+    request_id: str,
+    payload: dict[str, Any],
+    account: Account = Depends(require_permission("mall:withdraw.manage")),
+):
+    result = await withdraw.pay(
+        request_id, operator_id=account.id, note=str(payload.get("note") or "")
+    )
+    await audit(account.id, account.primary_role, "mall.withdraw.pay", "mall_withdraw_request", request_id, after=result)
+    return ok(result)
+
+
+@router.get("/withdraw-config")
+async def admin_withdraw_config(
+    account: Account = Depends(require_permission("mall:config.manage")),
+):
+    return ok(await withdraw.get_config())
+
+
+@router.put("/withdraw-config")
+async def admin_save_withdraw_config(
+    payload: dict[str, Any],
+    account: Account = Depends(require_permission("mall:config.manage")),
+):
+    result = await withdraw.save_config(payload)
+    await audit(account.id, account.primary_role, "mall.withdraw.config.update", "system_config", withdraw.CONFIG_KEY, after=result)
+    return ok(result)
+
+
+@router.get("/content/brands")
+async def admin_brands(account: Account = Depends(require_permission("mall:content.manage"))):
+    return ok({"items": await content.list_brands(admin=True)})
+
+
+@router.post("/content/brands")
+async def admin_create_brand(payload: dict[str, Any], account: Account = Depends(require_permission("mall:content.manage"))):
+    result = await content.save_brand(payload)
+    await audit(account.id, account.primary_role, "mall.brand.create", "mall_brand", result["id"], after=result)
+    return ok(result)
+
+
+@router.patch("/content/brands/{brand_id}")
+async def admin_update_brand(brand_id: str, payload: dict[str, Any], account: Account = Depends(require_permission("mall:content.manage"))):
+    result = await content.save_brand(payload, brand_id)
+    await audit(account.id, account.primary_role, "mall.brand.update", "mall_brand", brand_id, after=result)
+    return ok(result)
+
+
+@router.delete("/content/brands/{brand_id}")
+async def admin_delete_brand(brand_id: str, account: Account = Depends(require_permission("mall:content.manage"))):
+    result = await content.delete_brand(brand_id)
+    await audit(account.id, account.primary_role, "mall.brand.delete", "mall_brand", brand_id, after=result)
+    return ok(result)
+
+
+@router.get("/content/suppliers")
+async def admin_suppliers(account: Account = Depends(require_permission("mall:content.manage"))):
+    return ok({"items": await content.list_suppliers(admin=True)})
+
+
+@router.post("/content/suppliers")
+async def admin_create_supplier(payload: dict[str, Any], account: Account = Depends(require_permission("mall:content.manage"))):
+    result = await content.save_supplier(payload)
+    await audit(account.id, account.primary_role, "mall.supplier.create", "mall_supplier", result["id"], after=result)
+    return ok(result)
+
+
+@router.patch("/content/suppliers/{supplier_id}")
+async def admin_update_supplier(supplier_id: str, payload: dict[str, Any], account: Account = Depends(require_permission("mall:content.manage"))):
+    result = await content.save_supplier(payload, supplier_id)
+    await audit(account.id, account.primary_role, "mall.supplier.update", "mall_supplier", supplier_id, after=result)
+    return ok(result)
+
+
+@router.delete("/content/suppliers/{supplier_id}")
+async def admin_delete_supplier(supplier_id: str, account: Account = Depends(require_permission("mall:content.manage"))):
+    result = await content.delete_supplier(supplier_id)
+    await audit(account.id, account.primary_role, "mall.supplier.delete", "mall_supplier", supplier_id, after=result)
+    return ok(result)
+
+
+@router.get("/content/articles")
+async def admin_articles(
+    category: str = "",
+    page: int = 1,
+    page_size: int = 20,
+    account: Account = Depends(require_permission("mall:content.manage")),
+):
+    return ok(await content.list_articles(admin=True, category=category, page=page, page_size=page_size))
+
+
+@router.get("/content/articles/{article_id}")
+async def admin_article_detail(article_id: str, account: Account = Depends(require_permission("mall:content.manage"))):
+    return ok(await content.get_article(article_id, admin=True))
+
+
+@router.post("/content/articles")
+async def admin_create_article(payload: dict[str, Any], account: Account = Depends(require_permission("mall:content.manage"))):
+    result = await content.save_article(payload)
+    await audit(account.id, account.primary_role, "mall.article.create", "mall_article", result["id"], after={"title": result["title"], "status": result["status"]})
+    return ok(result)
+
+
+@router.patch("/content/articles/{article_id}")
+async def admin_update_article(article_id: str, payload: dict[str, Any], account: Account = Depends(require_permission("mall:content.manage"))):
+    result = await content.save_article(payload, article_id)
+    await audit(account.id, account.primary_role, "mall.article.update", "mall_article", article_id, after={"title": result["title"], "status": result["status"]})
+    return ok(result)
+
+
+@router.delete("/content/articles/{article_id}")
+async def admin_delete_article(article_id: str, account: Account = Depends(require_permission("mall:content.manage"))):
+    result = await content.delete_article(article_id)
+    await audit(account.id, account.primary_role, "mall.article.delete", "mall_article", article_id, after=result)
+    return ok(result)
+
+
+@router.get("/content/policies")
+async def admin_policies(account: Account = Depends(require_permission("mall:content.manage"))):
+    return ok({"items": await content.list_policies(admin=True)})
+
+
+@router.post("/content/policies")
+async def admin_save_policy(payload: dict[str, Any], account: Account = Depends(require_permission("mall:content.manage"))):
+    result = await content.save_policy(payload)
+    await audit(account.id, account.primary_role, "mall.policy.save", "mall_policy", result["id"], after={"type": result["type"]})
+    return ok(result)
+
+
+@router.get("/content/decorations")
+async def admin_decorations(scene: str = "", account: Account = Depends(require_permission("mall:content.manage"))):
+    return ok({"items": await content.list_decorations(admin=True, scene=scene)})
+
+
+@router.post("/content/decorations")
+async def admin_create_decoration(payload: dict[str, Any], account: Account = Depends(require_permission("mall:content.manage"))):
+    result = await content.save_decoration(payload)
+    await audit(account.id, account.primary_role, "mall.decoration.create", "mall_decoration", result["id"], after={"title": result["title"]})
+    return ok(result)
+
+
+@router.patch("/content/decorations/{decoration_id}")
+async def admin_update_decoration(decoration_id: str, payload: dict[str, Any], account: Account = Depends(require_permission("mall:content.manage"))):
+    result = await content.save_decoration(payload, decoration_id)
+    await audit(account.id, account.primary_role, "mall.decoration.update", "mall_decoration", decoration_id, after={"title": result["title"]})
+    return ok(result)
+
+
+@router.delete("/content/decorations/{decoration_id}")
+async def admin_delete_decoration(decoration_id: str, account: Account = Depends(require_permission("mall:content.manage"))):
+    result = await content.delete_decoration(decoration_id)
+    await audit(account.id, account.primary_role, "mall.decoration.delete", "mall_decoration", decoration_id, after=result)
+    return ok(result)
+
+
+@router.get("/content/activity-areas")
+async def admin_activity_areas(account: Account = Depends(require_permission("mall:content.manage"))):
+    return ok({"items": await content.list_activity_areas(admin=True)})
+
+
+@router.post("/content/activity-areas")
+async def admin_create_activity_area(payload: dict[str, Any], account: Account = Depends(require_permission("mall:content.manage"))):
+    result = await content.save_activity_area(payload)
+    await audit(account.id, account.primary_role, "mall.activity_area.create", "mall_activity_area", result["id"], after={"title": result["title"]})
+    return ok(result)
+
+
+@router.patch("/content/activity-areas/{area_id}")
+async def admin_update_activity_area(area_id: str, payload: dict[str, Any], account: Account = Depends(require_permission("mall:content.manage"))):
+    result = await content.save_activity_area(payload, area_id)
+    await audit(account.id, account.primary_role, "mall.activity_area.update", "mall_activity_area", area_id, after={"title": result["title"]})
+    return ok(result)
+
+
+@router.delete("/content/activity-areas/{area_id}")
+async def admin_delete_activity_area(area_id: str, account: Account = Depends(require_permission("mall:content.manage"))):
+    result = await content.delete_activity_area(area_id)
+    await audit(account.id, account.primary_role, "mall.activity_area.delete", "mall_activity_area", area_id, after=result)
+    return ok(result)
+
+
+@router.get("/content/hot-searches")
+async def admin_hot_searches(account: Account = Depends(require_permission("mall:content.manage"))):
+    return ok({"items": await content.list_hot_searches(admin=True, limit=50)})
+
+
+@router.post("/content/hot-searches")
+async def admin_create_hot_search(payload: dict[str, Any], account: Account = Depends(require_permission("mall:content.manage"))):
+    result = await content.save_hot_search(payload)
+    await audit(account.id, account.primary_role, "mall.hot_search.create", "mall_hot_search", result["id"], after={"keyword": result["keyword"]})
+    return ok(result)
+
+
+@router.patch("/content/hot-searches/{hot_id}")
+async def admin_update_hot_search(hot_id: str, payload: dict[str, Any], account: Account = Depends(require_permission("mall:content.manage"))):
+    result = await content.save_hot_search(payload, hot_id)
+    await audit(account.id, account.primary_role, "mall.hot_search.update", "mall_hot_search", hot_id, after={"keyword": result["keyword"]})
+    return ok(result)
+
+
+@router.delete("/content/hot-searches/{hot_id}")
+async def admin_delete_hot_search(hot_id: str, account: Account = Depends(require_permission("mall:content.manage"))):
+    result = await content.delete_hot_search(hot_id)
+    await audit(account.id, account.primary_role, "mall.hot_search.delete", "mall_hot_search", hot_id, after=result)
+    return ok(result)
+
+
+@router.get("/content/file-categories")
+async def admin_file_categories(account: Account = Depends(require_permission("mall:file.manage"))):
+    return ok({"items": await files.list_categories(admin=True)})
+
+
+@router.post("/content/file-categories")
+async def admin_create_file_category(payload: dict[str, Any], account: Account = Depends(require_permission("mall:file.manage"))):
+    result = await files.save_category(payload)
+    await audit(account.id, account.primary_role, "mall.file_category.create", "mall_file_category", result["id"], after=result)
+    return ok(result)
+
+
+@router.patch("/content/file-categories/{category_id}")
+async def admin_update_file_category(category_id: str, payload: dict[str, Any], account: Account = Depends(require_permission("mall:file.manage"))):
+    result = await files.save_category(payload, category_id)
+    await audit(account.id, account.primary_role, "mall.file_category.update", "mall_file_category", category_id, after=result)
+    return ok(result)
+
+
+@router.delete("/content/file-categories/{category_id}")
+async def admin_delete_file_category(category_id: str, account: Account = Depends(require_permission("mall:file.manage"))):
+    result = await files.delete_category(category_id)
+    await audit(account.id, account.primary_role, "mall.file_category.delete", "mall_file_category", category_id, after=result)
+    return ok(result)
+
+
+@router.get("/content/files")
+async def admin_files(
+    category_id: str = "",
+    page: int = 1,
+    page_size: int = 20,
+    account: Account = Depends(require_permission("mall:file.manage")),
+):
+    return ok(await files.list_files(category_id=category_id, page=page, page_size=page_size))
+
+
+@router.post("/content/files/upload")
+async def admin_upload_file(
+    file: UploadFile = File(...),
+    category_id: str = Form(""),
+    account: Account = Depends(require_permission("mall:file.manage")),
+):
+    data = await file.read()
+    result = await files.save_upload(
+        data,
+        filename=file.filename or "upload.bin",
+        content_type=file.content_type or "",
+        uploader_id=account.id,
+        category_id=category_id,
+    )
+    await audit(account.id, account.primary_role, "mall.file.upload", "mall_file", result["id"], after={"filename": result["filename"], "size": result["size"]})
+    return ok(result)
+
+
+@router.delete("/content/files/{file_id}")
+async def admin_delete_file(
+    file_id: str,
+    remove_physical: bool = False,
+    account: Account = Depends(require_permission("mall:file.manage")),
+):
+    result = await files.delete_file(file_id, remove_physical=remove_physical)
+    await audit(account.id, account.primary_role, "mall.file.delete", "mall_file", file_id, after=result)
+    return ok(result)
+
+
+@router.get("/products/{product_id}/specs")
+async def admin_product_specs(product_id: str, account: Account = Depends(require_permission("mall:product.manage"))):
+    return ok({"items": await catalog.list_product_specs(product_id, admin=True)})
+
+
+@router.post("/products/{product_id}/specs")
+async def admin_create_spec(product_id: str, payload: dict[str, Any], account: Account = Depends(require_permission("mall:product.manage"))):
+    result = await catalog.save_product_spec(product_id, payload)
+    await audit(account.id, account.primary_role, "mall.spec.create", "mall_product_spec", result["id"], after={"name": result["name"]})
+    return ok(result)
+
+
+@router.patch("/products/{product_id}/specs/{spec_id}")
+async def admin_update_spec(product_id: str, spec_id: str, payload: dict[str, Any], account: Account = Depends(require_permission("mall:product.manage"))):
+    result = await catalog.save_product_spec(product_id, payload, spec_id)
+    await audit(account.id, account.primary_role, "mall.spec.update", "mall_product_spec", spec_id, after={"name": result["name"]})
+    return ok(result)
+
+
+@router.delete("/products/{product_id}/specs/{spec_id}")
+async def admin_delete_spec(product_id: str, spec_id: str, account: Account = Depends(require_permission("mall:product.manage"))):
+    result = await catalog.delete_product_spec(product_id, spec_id)
+    await audit(account.id, account.primary_role, "mall.spec.delete", "mall_product_spec", spec_id, after=result)
+    return ok(result)
+
+
+@router.post("/products/{product_id}/recycle")
+async def admin_recycle_product(product_id: str, account: Account = Depends(require_permission("mall:product.manage"))):
+    result = await catalog.recycle_product(product_id)
+    await audit(account.id, account.primary_role, "mall.product.recycle", "mall_product", product_id, after=result)
+    return ok(result)
+
+
+@router.post("/products/{product_id}/restore")
+async def admin_restore_product(product_id: str, account: Account = Depends(require_permission("mall:product.manage"))):
+    result = await catalog.restore_product(product_id)
+    await audit(account.id, account.primary_role, "mall.product.restore", "mall_product", product_id, after=result)
+    return ok(result)
+
+
+@router.get("/content/live/rooms")
+async def admin_live_rooms(account: Account = Depends(require_permission("mall:content.manage"))):
+    return ok({"items": await live.list_rooms(admin=True, limit=100)})
+
+
+@router.post("/content/live/rooms")
+async def admin_create_live_room(payload: dict[str, Any], account: Account = Depends(require_permission("mall:content.manage"))):
+    result = await live.save_room(payload)
+    await audit(account.id, account.primary_role, "mall.live_room.create", "mall_live_room", result["id"], after={"title": result["title"]})
+    return ok(result)
+
+
+@router.patch("/content/live/rooms/{room_id}")
+async def admin_update_live_room(room_id: str, payload: dict[str, Any], account: Account = Depends(require_permission("mall:content.manage"))):
+    result = await live.save_room(payload, room_id)
+    await audit(account.id, account.primary_role, "mall.live_room.update", "mall_live_room", room_id, after={"title": result["title"]})
+    return ok(result)
+
+
+@router.delete("/content/live/rooms/{room_id}")
+async def admin_delete_live_room(room_id: str, account: Account = Depends(require_permission("mall:content.manage"))):
+    result = await live.delete_room(room_id)
+    await audit(account.id, account.primary_role, "mall.live_room.delete", "mall_live_room", room_id, after=result)
+    return ok(result)
+
+
+@router.get("/content/ad-positions")
+async def admin_ad_positions(account: Account = Depends(require_permission("mall:content.manage"))):
+    return ok({"items": await content.list_ad_positions(admin=True)})
+
+
+@router.post("/content/ad-positions")
+async def admin_create_ad_position(payload: dict[str, Any], account: Account = Depends(require_permission("mall:content.manage"))):
+    result = await content.save_ad_position(payload)
+    await audit(account.id, account.primary_role, "mall.ad_position.create", "mall_ad_position", result["id"], after={"code": result["code"]})
+    return ok(result)
+
+
+@router.patch("/content/ad-positions/{position_id}")
+async def admin_update_ad_position(position_id: str, payload: dict[str, Any], account: Account = Depends(require_permission("mall:content.manage"))):
+    result = await content.save_ad_position(payload, position_id)
+    await audit(account.id, account.primary_role, "mall.ad_position.update", "mall_ad_position", position_id, after={"code": result["code"]})
+    return ok(result)
+
+
+@router.delete("/content/ad-positions/{position_id}")
+async def admin_delete_ad_position(position_id: str, account: Account = Depends(require_permission("mall:content.manage"))):
+    result = await content.delete_ad_position(position_id)
+    await audit(account.id, account.primary_role, "mall.ad_position.delete", "mall_ad_position", position_id, after=result)
+    return ok(result)
+
+
+@router.get("/content/ads")
+async def admin_ads(account: Account = Depends(require_permission("mall:content.manage"))):
+    return ok({"items": await content.list_ads(admin=True)})
+
+
+@router.post("/content/ads")
+async def admin_create_ad(payload: dict[str, Any], account: Account = Depends(require_permission("mall:content.manage"))):
+    result = await content.save_ad(payload)
+    await audit(account.id, account.primary_role, "mall.ad.create", "mall_ad", result["id"], after={"name": result["name"]})
+    return ok(result)
+
+
+@router.patch("/content/ads/{ad_id}")
+async def admin_update_ad(ad_id: str, payload: dict[str, Any], account: Account = Depends(require_permission("mall:content.manage"))):
+    result = await content.save_ad(payload, ad_id)
+    await audit(account.id, account.primary_role, "mall.ad.update", "mall_ad", ad_id, after={"name": result["name"]})
+    return ok(result)
+
+
+@router.delete("/content/ads/{ad_id}")
+async def admin_delete_ad(ad_id: str, account: Account = Depends(require_permission("mall:content.manage"))):
+    result = await content.delete_ad(ad_id)
+    await audit(account.id, account.primary_role, "mall.ad.delete", "mall_ad", ad_id, after=result)
+    return ok(result)

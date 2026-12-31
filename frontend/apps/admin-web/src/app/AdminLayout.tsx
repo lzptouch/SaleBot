@@ -54,6 +54,8 @@ export default function AdminLayout() {
         { to: "/mall/products", label: "商品与库存", icon: "shop", permission: "mall:product.manage" },
         { to: "/mall/orders", label: "订单履约", icon: "shop", permission: "mall:order.read.all" },
         { to: "/mall/operations", label: "运营与营销", icon: "shop", permission: "mall:product.manage" },
+        { to: "/mall/assets", label: "会员资产与支付", icon: "shop", permission: "mall:member.manage" },
+        { to: "/mall/content", label: "内容与装修", icon: "shop", permission: "mall:content.manage" },
       ],
     },
     {

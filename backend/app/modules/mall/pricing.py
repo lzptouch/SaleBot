@@ -11,6 +11,7 @@ from decimal import Decimal
 from typing import Any
 
 from app.bootstrap.models import MallCoupon, MallUserCoupon
+from app.modules.mall import member
 from app.modules.mall.money import ZERO, money, money_sum
 from app.shared.db import utcnow
 from app.shared.errors import DomainError
@@ -44,14 +45,22 @@ async def quote_order(
     *,
     user_coupon_id: str = "",
     now: datetime | None = None,
+    use_member_discount: bool = True,
 ) -> dict[str, Any]:
-    """计算订单总额、优惠券抵扣额与实付金额。
+    """计算订单总额、会员折扣、优惠券抵扣额与实付金额。
 
-    返回 `{total_amount, discount_amount, pay_amount, coupon}`，金额字段为 Decimal。
+    顺序：先算会员折扣，再用券；优惠券门槛仍按商品原价小计判断。
+    返回 `{total_amount, member_discount, coupon_discount, discount_amount, pay_amount, coupon}`。
     """
     moment = now or utcnow()
     total = money_sum([entry["subtotal"] for entry in resolved])
-    discount = ZERO
+    member_rate = (
+        await member.get_discount_rate(db, account_id)
+        if use_member_discount
+        else Decimal("1")
+    )
+    member_discount = min(money(total * (Decimal("1") - member_rate)), max(ZERO, total - Decimal("0.01")))
+    coupon_discount = ZERO
     coupon_info: dict[str, Any] | None = None
 
     if user_coupon_id:
@@ -75,27 +84,31 @@ async def quote_order(
                 409,
             )
         if coupon.type == "cash":
-            discount = min(money(coupon.discount_amount), eligible_total)
+            coupon_discount = min(money(coupon.discount_amount), eligible_total)
         elif coupon.type == "discount":
             rate = Decimal(coupon.discount_rate or Decimal("1"))
-            discount = money(eligible_total * (Decimal("1") - rate))
+            coupon_discount = money(eligible_total * (Decimal("1") - rate))
         else:
             raise DomainError("MALL_COUPON_INVALID", "不支持的优惠券类型", 422)
 
-        # 抵扣上限：最多把实付降到 0.01，避免 0 元单绕过支付状态机
-        max_discount = max(ZERO, total - Decimal("0.01"))
-        discount = min(discount, max_discount)
+        # 券与会员折扣叠加后，最多把实付降到 0.01，避免 0 元单绕过支付状态机
+        max_coupon = max(ZERO, total - member_discount - Decimal("0.01"))
+        coupon_discount = min(coupon_discount, max_coupon)
         coupon_info = {
             "user_coupon_id": user_coupon.id,
             "coupon_id": coupon.id,
             "title": coupon.title,
             "type": coupon.type,
+            "discount_amount": money(coupon_discount),
         }
 
+    discount = money(member_discount + coupon_discount)
     pay_amount = money(total - discount)
     return {
         "total_amount": total,
         "discount_amount": discount,
+        "member_discount": money(member_discount),
+        "coupon_discount": money(coupon_discount),
         "pay_amount": pay_amount,
         "coupon": coupon_info,
     }

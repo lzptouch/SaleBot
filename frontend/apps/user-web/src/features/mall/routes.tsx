@@ -9,6 +9,8 @@ const MallCouponsPage = lazy(() => import("./pages/MallCouponsPage"));
 const MallOrderListPage = lazy(() => import("./pages/MallOrderListPage"));
 const MallOrderDetailPage = lazy(() => import("./pages/MallOrderDetailPage"));
 const MallFavoritesPage = lazy(() => import("./pages/MallFavoritesPage"));
+const MallMemberPage = lazy(() => import("./pages/MallMemberPage"));
+const MallContentPage = lazy(() => import("./pages/MallContentPage"));
 
 export const mallRoutes: RouteObject[] = [
   { path: "mall", element: <MallHomePage /> },
@@ -19,4 +21,6 @@ export const mallRoutes: RouteObject[] = [
   { path: "mall/orders", element: <MallOrderListPage /> },
   { path: "mall/orders/:orderId", element: <MallOrderDetailPage /> },
   { path: "mall/favorites", element: <MallFavoritesPage /> },
+  { path: "mall/member", element: <MallMemberPage /> },
+  { path: "mall/content", element: <MallContentPage /> },
 ];

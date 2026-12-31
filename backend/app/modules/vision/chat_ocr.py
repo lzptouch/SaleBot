@@ -2,23 +2,19 @@
 
 from __future__ import annotations
 
-import hashlib
-import hmac
 import io
 import os
-import time
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
-from urllib.parse import quote
 
 from fastapi import UploadFile
 from PIL import Image
 
-from app.shared.config import BACKEND_DIR, settings
 from app.shared.errors import DomainError
+from app.shared.uploads import UPLOAD_DIR, sign_upload_url
+from app.shared.uploads import verify_upload_signature as verify_upload_signature  # noqa: F401
 
-UPLOAD_DIR = BACKEND_DIR / "data" / "uploads"
 MAX_IMAGE_BYTES = 10 * 1024 * 1024
 ALLOWED_MIMES = {"image/png", "image/jpeg", "image/jpg", "image/webp", "image/gif"}
 
@@ -30,10 +26,6 @@ SCENE_TYPE_LABELS = {
     "after_sales": "售后问题",
     "other": "其他图片",
 }
-
-
-def public_base_url() -> str:
-    return os.getenv("APP_PUBLIC_BASE_URL", "http://127.0.0.1:8100").rstrip("/")
 
 
 async def read_upload_limited(file: UploadFile, max_bytes: int = MAX_IMAGE_BYTES) -> bytes:
@@ -49,26 +41,6 @@ async def read_upload_limited(file: UploadFile, max_bytes: int = MAX_IMAGE_BYTES
             raise DomainError("VALIDATION_ERROR", f"文件不能超过 {max_bytes // (1024 * 1024)}MB", 413)
         chunks.append(chunk)
     return b"".join(chunks)
-
-
-def _upload_signature(file_path: str, expires: int) -> str:
-    key = hashlib.sha256(settings.field_crypto_key.encode()).digest()
-    return hmac.new(key, f"{file_path}:{expires}".encode(), hashlib.sha256).hexdigest()[:32]
-
-
-def sign_upload_url(file_path: str, *, base_url: str | None = None, ttl_seconds: int | None = None) -> str:
-    normalized = file_path.lstrip("/")
-    expires = int(time.time()) + (ttl_seconds if ttl_seconds is not None else settings.upload_url_ttl_seconds)
-    sig = _upload_signature(normalized, expires)
-    prefix = (base_url or public_base_url()).rstrip("/")
-    return f"{prefix}/uploads/{quote(normalized)}?expires={expires}&sig={sig}"
-
-
-def verify_upload_signature(file_path: str, expires: int | None, sig: str) -> bool:
-    if not expires or not sig or expires < int(time.time()):
-        return False
-    expected = _upload_signature(file_path.lstrip("/"), expires)
-    return hmac.compare_digest(expected, sig)
 
 
 async def save_upload_image(data: bytes, filename: str, content_type: str) -> dict[str, Any]:

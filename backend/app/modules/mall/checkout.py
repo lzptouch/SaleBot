@@ -16,8 +16,9 @@ from sqlalchemy import select, update
 from sqlalchemy.exc import IntegrityError
 
 from app.bootstrap.models import CartItem, Order, OrderItem, Product
-from app.modules.mall import catalog, notify, pricing, promotion, states
+from app.modules.mall import catalog, member, notify, pricing, promotion, states, wallet
 from app.modules.mall import points as points_engine
+from app.modules.mall import settings as mall_settings
 from app.modules.mall.models import AccountBalance, MallAddress, MallUserCoupon, Payment, ProductSku
 from app.modules.mall.money import money
 from app.modules.mall.payments import get_channel
@@ -169,6 +170,9 @@ async def create_order(
                 status=states.ORDER_CREATED,
                 total_amount=quote["total_amount"],
                 discount_amount=money(quote["discount_amount"] + points_discount),
+                member_discount=money(quote["member_discount"]),
+                coupon_discount=money(quote["coupon_discount"]),
+                points_discount=money(points_discount),
                 pay_amount=pay_amount,
                 pay_method="",
                 pay_expire_at=now + timedelta(minutes=PAY_EXPIRE_MINUTES),
@@ -237,6 +241,25 @@ async def create_order(
     return {"order": order_data, "items": items_data, "idempotent": False, "order_id": order_id}
 
 
+async def _after_payment(account_id: str, order_id: str, payment_data: dict[str, Any]) -> None:
+    """支付后的非阻塞奖励：积分与成长值各自幂等，失败不回滚已完成的支付。"""
+    try:
+        await points_engine.reward_for_payment(
+            account_id,
+            Payment(id=payment_data["id"], amount=payment_data.get("amount")),
+        )
+    except Exception as exc:  # noqa: BLE001
+        get_logger("mall.checkout").warning("points reward failed order=%s: %s", order_id, exc)
+    try:
+        await member.add_consume(
+            account_id,
+            payment_data.get("amount") or 0,
+            ref_id=f"order_consume:{payment_data['id']}",
+        )
+    except Exception as exc:  # noqa: BLE001
+        get_logger("mall.checkout").warning("growth reward failed order=%s: %s", order_id, exc)
+
+
 async def pay_order(
     account_id: str,
     order_id: str,
@@ -248,6 +271,7 @@ async def pay_order(
 
     幂等键为 `order_id:method`，重复支付返回既有流水且不重复扣款。
     """
+    await mall_settings.assert_method_enabled(method, "order")
     channel = get_channel(method)
     payment_key = f"{order_id}:{method}"
 
@@ -279,17 +303,13 @@ async def pay_order(
             amount = money(order.pay_amount or order.total_amount)
 
             if method == "balance":
-                balance = await db.scalar(
-                    select(AccountBalance).where(AccountBalance.account_id == account_id)
+                await wallet.apply_balance_change(
+                    db,
+                    account_id,
+                    -amount,
+                    reason="order_pay",
+                    ref_id=payment_key,
                 )
-                if not balance:
-                    balance = AccountBalance(account_id=account_id)
-                    db.add(balance)
-                    await db.flush()
-                if money(balance.balance) < amount:
-                    raise DomainError("MALL_BALANCE_NOT_ENOUGH", "余额不足", 409)
-                balance.balance = money(balance.balance) - amount
-                balance.frozen = money(balance.frozen)
 
             channel_result = await channel.create(order, amount)
 
@@ -349,17 +369,15 @@ async def pay_order(
             order_data["status_label"] = states.ORDER_STATUS_LABELS.get(order.status, order.status)
             payment_data = model_dict(payment)
 
-    # 支付成功返积分：流水 ref_id 幂等，配置关闭或上游故障不影响支付主链路
-    try:
-        await points_engine.reward_for_payment(account_id, Payment(id=payment_data["id"], amount=payment_data.get("amount")))
-    except Exception as exc:  # noqa: BLE001
-        get_logger("mall.checkout").warning("points reward failed order=%s: %s", order_id, exc)
+    await _after_payment(account_id, order_id, payment_data)
 
     await notify.notify_order_event(order_data, "order_paid")
     return {"order": order_data, "payment": payment_data, "idempotent": False}
 
 
-async def settle_gateway_callback(order_no: str, method: str, txn_id: str) -> dict[str, Any]:
+async def settle_gateway_callback(
+    order_no: str, method: str, txn_id: str, amount: Any = None
+) -> dict[str, Any]:
     """网关回调结算：pending 流水 → success，订单推进 paid（虚拟商品直接 completed）。
 
     幂等：命中已成功流水直接返回；重复回调不重复推进。
@@ -374,6 +392,8 @@ async def settle_gateway_callback(order_no: str, method: str, txn_id: str) -> di
             )
             if not payment:
                 raise DomainError("MALL_PAYMENT_NOT_FOUND", "支付流水不存在", 404)
+            if amount is not None and money(amount) != money(payment.amount):
+                raise DomainError("MALL_PAYMENT_AMOUNT_MISMATCH", "支付金额与订单不一致", 409)
             if payment.status == "success":
                 return {"order": model_dict(order), "payment": model_dict(payment), "idempotent": True}
             if payment.status != "pending":
@@ -405,10 +425,7 @@ async def settle_gateway_callback(order_no: str, method: str, txn_id: str) -> di
             order_data["status_label"] = states.ORDER_STATUS_LABELS.get(order.status, order.status)
             payment_data = model_dict(payment)
 
-    try:
-        await points_engine.reward_for_payment(order.account_id, Payment(id=payment_data["id"], amount=payment_data.get("amount")))
-    except Exception as exc:  # noqa: BLE001
-        get_logger("mall.checkout").warning("points reward failed order=%s: %s", order.id, exc)
+    await _after_payment(order.account_id, order.id, payment_data)
     await notify.notify_order_event(order_data, "order_paid")
     return {"order": order_data, "payment": payment_data, "idempotent": False}
 
@@ -481,6 +498,9 @@ async def preview_checkout(
             ],
             "total_amount": float(quote["total_amount"]),
             "discount_amount": float(money(quote["discount_amount"] + points_discount)),
+            "member_discount": float(quote["member_discount"]),
+            "coupon_discount": float(quote["coupon_discount"]),
+            "points_discount_breakdown": float(points_discount),
             "pay_amount": float(pay_amount),
             "points_use": points_use,
             "points_discount": float(points_discount),
@@ -548,17 +568,23 @@ async def recharge_balance(account_id: str, amount: Any) -> dict[str, Any]:
         raise DomainError("VALIDATION_ERROR", "充值金额必须大于 0", 422)
     async with SessionLocal() as db:
         async with db.begin():
+            await wallet.apply_balance_change(
+                db,
+                account_id,
+                value,
+                reason="demo_recharge",
+                ref_id=f"demo_recharge:{gen_id('demo')}",
+                total_recharge=value,
+            )
             balance = await db.scalar(
                 select(AccountBalance).where(AccountBalance.account_id == account_id)
             )
-            if not balance:
-                balance = AccountBalance(account_id=account_id)
-                db.add(balance)
-                await db.flush()
-            balance.balance = money(balance.balance) + value
-            balance.total_recharge = money(balance.total_recharge) + value
             await db.flush()
-            return {"balance": model_dict(balance)}
+            data = model_dict(balance)
+            data["balance"] = float(balance.balance or 0)
+            data["frozen"] = float(balance.frozen or 0)
+            data["total_recharge"] = float(balance.total_recharge or 0)
+            return {"balance": data}
 
 
 async def get_balance(account_id: str) -> dict[str, Any]:

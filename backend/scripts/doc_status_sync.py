@@ -1,5 +1,6 @@
 """根据 analysis/README.md 状态矩阵同步各篇顶部 doc-status 块（借鉴 SaleHelper）。
 
+analysis/ 按业务域分文件夹；只要矩阵中的“文件”列是某个 analysis 子目录下的文件名即可定位。
 默认只检查（不一致退出码 1）；`--apply` 写入。
 """
 
@@ -23,7 +24,7 @@ def render_block(topic: str, status: str, evidence: str, gap: str) -> str:
         f"> - 状态：**{icon}**\n"
         f"> - 实现证据：{evidence}\n"
         f"> - 关键缺口 / 偏差：{gap}\n>\n"
-        "> 实现状态与缺口以当前代码树为准；完整现状见 [analysis 索引](./README.md)。\n"
+        "> 实现状态与缺口以当前代码树为准；完整现状见 [analysis 索引](../README.md)。\n"
         "<!-- doc-status:end -->"
     )
 
@@ -35,6 +36,8 @@ def main() -> int:
     if not match:
         print("status-matrix not found")
         return 1
+    analysis_dir = DOCS / "analysis"
+    by_name = {p.name: p for p in analysis_dir.rglob("*.md")}
     out_of_sync: list[str] = []
     for line in match.group(1).splitlines():
         if not line.startswith("|") or line.startswith("|---") or "| 文件 |" in line:
@@ -45,16 +48,13 @@ def main() -> int:
         fname, topic, status, evidence, gap = cells[:5]
         if fname.startswith("../"):
             continue
-        target = (DOCS / "analysis" / fname) if fname[0].isdigit() and "-" in fname else (DOCS / "knowledge" / fname)
-        if not target.is_file():
+        target = by_name.get(fname)
+        if target is None:
             continue
         text = target.read_text(encoding="utf-8")
         if not BLOCK_RE.search(text):
             continue
-        # knowledge 目录链接需多一层 ../
         block = render_block(topic, status, evidence, gap)
-        if "knowledge" in target.parts:
-            block = block.replace("(./README.md)", "(../analysis/README.md)")
         if BLOCK_RE.search(text).group(0) != block:
             out_of_sync.append(str(target.relative_to(DOCS)))
             if apply:

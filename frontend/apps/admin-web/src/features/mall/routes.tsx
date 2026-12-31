@@ -5,10 +5,14 @@ const MallDashboardPage = lazy(() => import("./pages/MallDashboardPage"));
 const MallProductsPage = lazy(() => import("./pages/MallProductsPage"));
 const MallOrdersPage = lazy(() => import("./pages/MallOrdersPage"));
 const MallOperationsPage = lazy(() => import("./pages/MallOperationsPage"));
+const MallAssetsPage = lazy(() => import("./pages/MallAssetsPage"));
+const MallContentPage = lazy(() => import("./pages/MallContentPage"));
 
 export const mallRoutes: RouteObject[] = [
   { path: "mall", element: <MallDashboardPage /> },
   { path: "mall/products", element: <MallProductsPage /> },
   { path: "mall/orders", element: <MallOrdersPage /> },
   { path: "mall/operations", element: <MallOperationsPage /> },
+  { path: "mall/assets", element: <MallAssetsPage /> },
+  { path: "mall/content", element: <MallContentPage /> },
 ];
