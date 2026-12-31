@@ -33,6 +33,10 @@ export default function MallOrderDetailPage() {
   const [refundingItem, setRefundingItem] = useState("");
   const [refundAmount, setRefundAmount] = useState("");
   const [refundReason, setRefundReason] = useState("");
+  const [refundType, setRefundType] = useState("refund_only");
+  const [refundQuantity, setRefundQuantity] = useState(1);
+  const [returnForms, setReturnForms] = useState<Record<string, { company_code: string; tracking_no: string }>>({});
+  const [pickup, setPickup] = useState<{ verification_code: string; verified: boolean; expired: boolean; verification_status: string; status: string; shop?: { name: string; address: string } | null } | null>(null);
   const [logistics, setLogistics] = useState<{ company_name: string; logistics_no: string; status_label: string; trail: Array<{ status: string; status_label: string; text: string; reached: boolean }> } | null>(null);
 
   const load = useCallback(async () => {
@@ -57,6 +61,11 @@ export default function MallOrderDetailPage() {
     }
   }, [order, orderId]);
 
+  useEffect(() => {
+    if (!order || order.delivery_type !== "selffetch") return;
+    mallApi.selffetchCode(orderId).then(setPickup).catch(() => setPickup(null));
+  }, [order, orderId]);
+
   async function submitRefund(itemId: string, maxAmount: number) {
     setError("");
     setNotice("");
@@ -70,7 +79,7 @@ export default function MallOrderDetailPage() {
       return;
     }
     try {
-      const created = await mallApi.createRefundRequest(orderId, { order_item_id: itemId, type: "refund_only", amount, reason: refundReason });
+      const created = await mallApi.createRefundRequest(orderId, { order_item_id: itemId, type: refundType, amount, reason: refundReason, quantity: refundQuantity });
       setRefunds((rows) => [created, ...rows]);
       setRefundingItem("");
       setRefundAmount("");
@@ -81,7 +90,31 @@ export default function MallOrderDetailPage() {
     }
   }
 
-  const REFUND_STATUS: Record<string, string> = { applied: "待审核", approved: "已批准", received: "已收货", refunded: "已退款", rejected: "已拒绝", cancelled: "已取消" };
+  const REFUND_STATUS: Record<string, string> = { applied: "待审核", approved: "已批准", received: "已收货", refunded: "已退款", rejected: "已拒绝", cancelled: "已取消", receipt_rejected: "拒绝收货", settled: "已结算", failed: "失败" };
+
+  async function refreshRefunds() {
+    try { setRefunds((await mallApi.myRefundRequests(orderId)).items ?? []); } catch { /* 忽略刷新失败 */ }
+  }
+
+  async function submitReturnLogistics(requestId: string) {
+    const form = returnForms[requestId] ?? { company_code: "SF", tracking_no: "" };
+    if (!form.tracking_no.trim()) { setError("请填写退货物流单号"); return; }
+    setError(""); setNotice("");
+    try {
+      await mallApi.submitReturnLogistics(requestId, form);
+      setNotice("退货物流已提交，等待商家确认收货");
+      await refreshRefunds();
+    } catch (err) { setError(errorText(err, "提交退货物流失败")); }
+  }
+
+  async function reapply(requestId: string) {
+    setError(""); setNotice("");
+    try {
+      await mallApi.reapplyRefund(requestId);
+      setNotice("已再次提交售后申请，等待商家审核");
+      await refreshRefunds();
+    } catch (err) { setError(errorText(err, "再次申请失败")); }
+  }
 
   async function pay() {
     setError("");
@@ -182,7 +215,12 @@ export default function MallOrderDetailPage() {
             ...(order as unknown as Record<string, unknown>),
             total_amount: `¥${order.total_amount.toFixed(2)}`,
             discount_amount: `¥${(order.discount_amount ?? 0).toFixed(2)}`,
+            member_discount: `- ¥${Number(order.member_discount ?? 0).toFixed(2)}`,
+            coupon_discount: `- ¥${Number(order.coupon_discount ?? 0).toFixed(2)}`,
+            points_discount: `- ¥${Number(order.points_discount ?? 0).toFixed(2)}`,
             pay_amount: `¥${order.pay_amount.toFixed(2)}`,
+            shipping_fee: `¥${Number(order.shipping_fee ?? 0).toFixed(2)}`,
+            delivery_type: order.delivery_type === "selffetch" ? "门店自提" : order.delivery_type === "virtual" ? "虚拟发货" : "快递配送",
             pay_method: order.pay_method ? PAY_METHOD_LABELS[order.pay_method] ?? order.pay_method : "—",
             created_at: formatTime(order.created_at),
             paid_at: order.paid_at ? formatTime(order.paid_at) : "—",
@@ -193,8 +231,13 @@ export default function MallOrderDetailPage() {
             ["order_no", "订单号"],
             ["status_label", "状态"],
             ["total_amount", "商品总额"],
-            ["discount_amount", "优惠抵扣"],
+            ["discount_amount", "优惠抵扣合计"],
+            ["member_discount", "会员折扣"],
+            ["coupon_discount", "优惠券抵扣"],
+            ["points_discount", "积分抵扣"],
+            ["shipping_fee", "运费"],
             ["pay_amount", "实付金额"],
+            ["delivery_type", "配送方式"],
             ["pay_method", "支付方式"],
             ["receiver_name", "收货人"],
             ["receiver_phone", "联系电话"],
@@ -208,6 +251,20 @@ export default function MallOrderDetailPage() {
           ]}
         />
       </Card>
+
+      {order.delivery_type === "selffetch" ? (
+        <Card title="自提核销码" actions={pickup ? <Badge tone={pickup.verified ? "green" : pickup.expired ? "red" : "blue"}>{pickup.verified ? "已核销" : pickup.expired ? "已失效" : "待核销"}</Badge> : null}>
+          {pickup ? (
+            <div className="app-stack">
+              <p className="app-muted">自提门店：{pickup.shop ? `${pickup.shop.name} · ${pickup.shop.address}` : order.selffetch_shop_id || "—"}</p>
+              {pickup.verification_code ? (
+                <div style={{ fontSize: 32, letterSpacing: 8, fontWeight: 700 }}>{pickup.verification_code}</div>
+              ) : <p className="app-small app-muted">{pickup.verified ? "该订单已完成核销。" : pickup.expired ? "核销码已失效（订单取消/退款或已超过有效期）。" : "支付完成后展示核销码。"}</p>}
+              <p className="app-small app-muted">请向门店核销员出示以上 8 位核销码；核销码一次性使用。</p>
+            </div>
+          ) : <p className="app-small app-muted">正在加载自提信息…</p>}
+        </Card>
+      ) : null}
 
       <Card title="商品明细">
         <div className="app-list">
@@ -250,7 +307,14 @@ export default function MallOrderDetailPage() {
                     <Field label={`退款金额（上限 ¥${item.subtotal.toFixed(2)}）`}>
                       <Input type="number" min={0.01} max={item.subtotal} value={refundAmount} onChange={(e) => setRefundAmount(e.target.value)} />
                     </Field>
-                    <Field label="售后类型"><Input value="仅退款" readOnly /></Field>
+                    <Field label="售后类型">
+                      <select className="sb-input" value={refundType} onChange={(e) => setRefundType(e.target.value)}>
+                        <option value="refund_only">仅退款</option><option value="return_refund">退货退款</option>
+                      </select>
+                    </Field>
+                    <Field label={`申请数量（上限 ${item.quantity}）`}>
+                      <Input type="number" min={1} max={item.quantity} value={refundQuantity} onChange={(e) => setRefundQuantity(Math.max(1, Math.min(item.quantity, Number(e.target.value) || 1)))} />
+                    </Field>
                   </div>
                   <Textarea value={refundReason} onChange={(e) => setRefundReason(e.target.value)} placeholder="请填写退款原因（必填）" maxLength={255} />
                   <div className="app-actions" style={{ marginTop: 8 }}>
@@ -290,7 +354,30 @@ export default function MallOrderDetailPage() {
                 <div className="app-actions">
                   <Badge tone={req.status === "refunded" ? "green" : req.status === "rejected" ? "red" : "default"}>{REFUND_STATUS[req.status] ?? req.status}</Badge>
                   {req.status === "applied" ? <Button type="button" variant="secondary" onClick={() => void mallApi.cancelRefundRequest(req.id).then(() => setRefunds((rows) => rows.map((r) => r.id === req.id ? { ...r, status: "cancelled" } : r)))}>撤销</Button> : null}
+                  {["rejected", "cancelled", "receipt_rejected"].includes(req.status) ? <Button type="button" variant="secondary" onClick={() => void reapply(req.id)}>再次申请</Button> : null}
                 </div>
+                {req.status === "approved" && req.type === "return_refund" ? (
+                  <div className="toolbar" style={{ marginTop: 8 }}>
+                    <span className="app-small app-muted">商家同意退货，请填写退货物流</span>
+                    <Input placeholder="快递编码（如 SF）" value={returnForms[req.id]?.company_code ?? "SF"} onChange={(e) => setReturnForms((prev) => ({ ...prev, [req.id]: { ...(prev[req.id] ?? { company_code: "SF", tracking_no: "" }), company_code: e.target.value.toUpperCase() } }))} />
+                    <Input placeholder="退货物流单号" value={returnForms[req.id]?.tracking_no ?? ""} onChange={(e) => setReturnForms((prev) => ({ ...prev, [req.id]: { ...(prev[req.id] ?? { company_code: "SF", tracking_no: "" }), tracking_no: e.target.value } }))} />
+                    <Button type="button" variant="secondary" onClick={() => void submitReturnLogistics(req.id)}>提交退货物流</Button>
+                  </div>
+                ) : null}
+                {req.return_tracking_no ? <p className="app-small app-muted">退货物流：{req.return_company_code || "—"} / {req.return_tracking_no}</p> : null}
+              </div>
+            ))}
+          </div>
+        </Card>
+      ) : null}
+
+      {(order.logs ?? []).length ? (
+        <Card title="订单日志">
+          <div className="app-list">
+            {(order.logs ?? []).map((log) => (
+              <div className="app-list-item" key={log.id}>
+                <div className="app-list-main"><strong>{log.content}</strong><p className="app-small app-muted">{formatTime(log.created_at ?? "")}</p></div>
+                <Badge tone="default">{log.action}</Badge>
               </div>
             ))}
           </div>

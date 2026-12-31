@@ -37,9 +37,9 @@ test("P2 积分抵扣：支付返积分 → 结算页勾选积分下单", async 
 
   // 结算页：勾选积分抵扣后实付减少
   await nav(page, "商城");
-  await page.getByLabel("搜索商品").fill("标准版");
+  await page.getByLabel("搜索商品").fill(target.title);
   await page.getByRole("button", { name: "搜索", exact: true }).click();
-  await page.locator(".mall-product-card", { hasText: "标准版" }).first().getByRole("button", { name: "详情", exact: true }).click();
+  await page.locator(".mall-product-card", { hasText: target.title }).first().getByRole("button", { name: "详情", exact: true }).click();
   await clickButton(page, "立即购买");
   await expect(page).toHaveURL(/\/mall\/checkout/);
   await page.locator(".app-list-item", { hasText: "积分抵扣" }).locator("input[type=checkbox]").first().click();

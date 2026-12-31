@@ -110,6 +110,13 @@ async def kquery_files(request: Request):
     return await list_documents(request)
 
 
+@app.delete("/knowledge/files/{doc_id}")
+async def kquery_delete_file(doc_id: str, request: Request):
+    """Kquery 风格删除别名，与 /documents/{doc_id} 行为一致。"""
+    _DOCUMENTS.pop(doc_id, None)
+    return await _fault(lambda: {"data": {"deleted": True}}, request)
+
+
 # --- 图谱构建与统计（管理端 /admin/knowledge/graph/* 依赖） ---
 
 _GRAPH_TASKS: dict[str, dict[str, Any]] = {}

@@ -150,6 +150,8 @@ class MallCoupon(Base, TimestampMixin):
     valid_days: Mapped[int] = mapped_column(default=30)
     scope_type: Mapped[str] = mapped_column(String(16), default="all")
     scope_ids: Mapped[list | None] = mapped_column(JSON)
+    #: 领券类型：claim（用户自领）/ system（系统定向发）/ activity（活动赠券）
+    get_type: Mapped[str] = mapped_column(String(16), default="claim")
     status: Mapped[str] = mapped_column(String(16), default="on")
 
 
@@ -165,6 +167,9 @@ class MallUserCoupon(Base, TimestampMixin):
     claimed_at: Mapped[datetime] = mapped_column(DATETIME(fsp=3), default=utcnow)
     expire_at: Mapped[datetime | None] = mapped_column(DATETIME(fsp=3), default=None)
     used_at: Mapped[datetime | None] = mapped_column(DATETIME(fsp=3), default=None)
+    #: 发券来源：claim / system / activity / register / invite / luckdraw
+    source: Mapped[str] = mapped_column(String(16), default="claim")
+    granted_by: Mapped[str] = mapped_column(String(64), default="")
 
 
 class MallAddress(Base, TimestampMixin):
@@ -234,6 +239,9 @@ class MallSeckillItem(Base, TimestampMixin):
     seckill_price: Mapped[Decimal] = mapped_column(DECIMAL(12, 2), default=Decimal("0.00"))
     activity_stock: Mapped[int] = mapped_column(default=0)
     sold: Mapped[int] = mapped_column(default=0)
+    #: 每人限购（0 表示不限购）
+    per_user_limit: Mapped[int] = mapped_column(default=0)
+    status: Mapped[str] = mapped_column(String(16), default="on")
     __table_args__ = (UniqueConstraint("session_id", "sku_id", name="uq_mall_seckill_item_session_sku"),)
 
 
@@ -280,6 +288,11 @@ class MallRefundRequest(Base, TimestampMixin):
     reason: Mapped[str] = mapped_column(String(255), default="")
     status: Mapped[str] = mapped_column(String(16), default="applied", index=True)
     logistics_no: Mapped[str] = mapped_column(String(64), default="")
+    return_company_code: Mapped[str] = mapped_column(String(32), default="")
+    return_tracking_no: Mapped[str] = mapped_column(String(64), default="")
+    quantity: Mapped[int] = mapped_column(default=1)
+    evidence_images: Mapped[list | None] = mapped_column(JSON)
+    reapplied_from: Mapped[str] = mapped_column(String(64), default="")
     operator_note: Mapped[str] = mapped_column(String(255), default="")
     applied_at: Mapped[datetime] = mapped_column(DATETIME(fsp=3), default=utcnow)
     approved_at: Mapped[datetime | None] = mapped_column(DATETIME(fsp=3), default=None)
@@ -318,6 +331,8 @@ class MallMemberProfile(Base, TimestampMixin):
     pay_password_failed_count: Mapped[int] = mapped_column(default=0)
     pay_password_locked_until: Mapped[datetime | None] = mapped_column(DATETIME(fsp=3), default=None)
     pay_password_set_at: Mapped[datetime | None] = mapped_column(DATETIME(fsp=3), default=None)
+    #: 邀请人（分销关系链在阶段 4 实现；阶段 3 仅用于邀请奖励绑定）
+    invited_by: Mapped[str] = mapped_column(String(64), default="")
 
 
 class MallAccountLog(Base, TimestampMixin):
@@ -395,6 +410,11 @@ class MallWithdrawRequest(Base, TimestampMixin):
     reviewed_at: Mapped[datetime | None] = mapped_column(DATETIME(fsp=3), default=None)
     paid_at: Mapped[datetime | None] = mapped_column(DATETIME(fsp=3), default=None)
     idempotency_key: Mapped[str | None] = mapped_column(String(128), default=None, unique=True)
+    payment_no: Mapped[str] = mapped_column(String(128), default="")
+    voucher_url: Mapped[str] = mapped_column(String(512), default="")
+    payout_attempts: Mapped[int] = mapped_column(default=0)
+    last_error: Mapped[str] = mapped_column(String(255), default="")
+    withdraw_account_id: Mapped[str] = mapped_column(String(64), default="")
 
 
 class MallBrand(Base, TimestampMixin):
@@ -487,6 +507,8 @@ class MallActivityArea(Base, TimestampMixin):
     ends_at: Mapped[datetime | None] = mapped_column(DATETIME(fsp=3), default=None)
     status: Mapped[str] = mapped_column(String(16), default="on", index=True)
     sort_order: Mapped[int] = mapped_column(default=0)
+    #: 营销接入配置：{"coupon_ids": [], "marketing": [{"type": "team", "id": "..."}]}
+    config: Mapped[dict | None] = mapped_column(JSON)
 
 
 class MallActivityAreaItem(Base, TimestampMixin):
@@ -528,6 +550,7 @@ class MallFile(Base, TimestampMixin):
     category_id: Mapped[str] = mapped_column(String(64), default="", index=True)
     filename: Mapped[str] = mapped_column(String(255))
     file_path: Mapped[str] = mapped_column(String(512), default="")
+    provider: Mapped[str] = mapped_column(String(32), default="local")
     url: Mapped[str] = mapped_column(String(1024), default="")
     mime: Mapped[str] = mapped_column(String(128), default="")
     size: Mapped[int] = mapped_column(default=0)
@@ -630,3 +653,579 @@ class MallAd(Base, TimestampMixin):
     ends_at: Mapped[datetime | None] = mapped_column(DATETIME(fsp=3), default=None)
     sort_order: Mapped[int] = mapped_column(default=0)
     status: Mapped[str] = mapped_column(String(16), default="on", index=True)
+
+
+# ---------- 阶段 3：营销增长玩法 ----------
+
+
+class MallTeamActivity(Base, TimestampMixin):
+    """拼团活动：商品+SKU+拼团价+成团人数；活动库存独立于 SKU 并同时条件扣减。"""
+
+    __tablename__ = "mall_team_activity"
+    id: Mapped[str] = mapped_column(String(64), primary_key=True, default=lambda: gen_id("mtact"))
+    product_id: Mapped[str] = mapped_column(String(64), index=True)
+    sku_id: Mapped[str] = mapped_column(String(64), index=True)
+    team_price: Mapped[Decimal] = mapped_column(DECIMAL(12, 2), default=Decimal("0.00"))
+    people_num: Mapped[int] = mapped_column(default=2)
+    time_limit_seconds: Mapped[int] = mapped_column(default=86400)
+    starts_at: Mapped[datetime] = mapped_column(DATETIME(fsp=3))
+    ends_at: Mapped[datetime] = mapped_column(DATETIME(fsp=3))
+    status: Mapped[str] = mapped_column(String(16), default="on", index=True)
+    stock: Mapped[int] = mapped_column(default=0)
+    sold: Mapped[int] = mapped_column(default=0)
+    per_user_limit: Mapped[int] = mapped_column(default=0)
+    sort_order: Mapped[int] = mapped_column(default=0)
+
+
+class MallTeamFound(Base, TimestampMixin):
+    """开团记录：open → success（满员）/ failed（过期未成团）/ closed（后台关闭）。"""
+
+    __tablename__ = "mall_team_found"
+    id: Mapped[str] = mapped_column(String(64), primary_key=True, default=lambda: gen_id("mtfnd"))
+    activity_id: Mapped[str] = mapped_column(String(64), index=True)
+    leader_account_id: Mapped[str] = mapped_column(String(64), index=True)
+    need: Mapped[int] = mapped_column(default=2)
+    joined: Mapped[int] = mapped_column(default=0)
+    status: Mapped[str] = mapped_column(String(16), default="open", index=True)
+    expire_at: Mapped[datetime] = mapped_column(DATETIME(fsp=3), index=True)
+    order_id: Mapped[str] = mapped_column(String(64), default="")
+    success_at: Mapped[datetime | None] = mapped_column(DATETIME(fsp=3), default=None)
+    failed_at: Mapped[datetime | None] = mapped_column(DATETIME(fsp=3), default=None)
+
+
+class MallTeamFollow(Base, TimestampMixin):
+    """参团记录：同一团同一账号唯一；未支付占位，取消/超时释放。"""
+
+    __tablename__ = "mall_team_follow"
+    id: Mapped[str] = mapped_column(String(64), primary_key=True, default=lambda: gen_id("mtfol"))
+    found_id: Mapped[str] = mapped_column(String(64), index=True)
+    account_id: Mapped[str] = mapped_column(String(64), index=True)
+    order_id: Mapped[str] = mapped_column(String(64), default="", index=True)
+    is_leader: Mapped[bool] = mapped_column(Boolean, default=False)
+    #: pending（占位待支付）/ joined（已支付）/ cancelled（取消/超时释放）/ refunded（失败退款）
+    status: Mapped[str] = mapped_column(String(16), default="pending", index=True)
+    joined_at: Mapped[datetime | None] = mapped_column(DATETIME(fsp=3), default=None)
+    __table_args__ = (
+        UniqueConstraint("found_id", "account_id", name="uq_mall_team_follow_found_account"),
+    )
+
+
+class MallBargain(Base, TimestampMixin):
+    """砍价活动：起始价 → 底价，时长与时间窗控制发起资格。"""
+
+    __tablename__ = "mall_bargain"
+    id: Mapped[str] = mapped_column(String(64), primary_key=True, default=lambda: gen_id("mbgn"))
+    product_id: Mapped[str] = mapped_column(String(64), index=True)
+    sku_id: Mapped[str] = mapped_column(String(64), index=True)
+    start_price: Mapped[Decimal] = mapped_column(DECIMAL(12, 2), default=Decimal("0.00"))
+    floor_price: Mapped[Decimal] = mapped_column(DECIMAL(12, 2), default=Decimal("0.00"))
+    starts_at: Mapped[datetime] = mapped_column(DATETIME(fsp=3))
+    ends_at: Mapped[datetime] = mapped_column(DATETIME(fsp=3))
+    time_limit_seconds: Mapped[int] = mapped_column(default=86400)
+    limit_count: Mapped[int] = mapped_column(default=1)
+    knife_min_amount: Mapped[Decimal] = mapped_column(DECIMAL(12, 2), default=Decimal("1.00"))
+    knife_max_amount: Mapped[Decimal] = mapped_column(DECIMAL(12, 2), default=Decimal("5.00"))
+    status: Mapped[str] = mapped_column(String(16), default="on", index=True)
+    sort_order: Mapped[int] = mapped_column(default=0)
+
+
+class MallBargainLaunch(Base, TimestampMixin):
+    """砍价发起：ongoing → success（到底价）/ expired / closed。"""
+
+    __tablename__ = "mall_bargain_launch"
+    id: Mapped[str] = mapped_column(String(64), primary_key=True, default=lambda: gen_id("mbln"))
+    bargain_id: Mapped[str] = mapped_column(String(64), index=True)
+    account_id: Mapped[str] = mapped_column(String(64), index=True)
+    current_price: Mapped[Decimal] = mapped_column(DECIMAL(12, 2), default=Decimal("0.00"))
+    status: Mapped[str] = mapped_column(String(16), default="ongoing", index=True)
+    expire_at: Mapped[datetime] = mapped_column(DATETIME(fsp=3), index=True)
+    order_id: Mapped[str] = mapped_column(String(64), default="")
+    idempotency_key: Mapped[str | None] = mapped_column(String(128), default=None, unique=True)
+    success_at: Mapped[datetime | None] = mapped_column(DATETIME(fsp=3), default=None)
+
+
+class MallBargainKnife(Base, TimestampMixin):
+    """助力记录：同一发起同一助力人唯一。"""
+
+    __tablename__ = "mall_bargain_knife"
+    id: Mapped[str] = mapped_column(String(64), primary_key=True, default=lambda: gen_id("mbkn"))
+    launch_id: Mapped[str] = mapped_column(String(64), index=True)
+    helper_account_id: Mapped[str] = mapped_column(String(64), index=True)
+    amount: Mapped[Decimal] = mapped_column(DECIMAL(12, 2), default=Decimal("0.00"))
+    __table_args__ = (
+        UniqueConstraint("launch_id", "helper_account_id", name="uq_mall_bargain_knife_launch_helper"),
+    )
+
+
+class MallSignRule(Base, TimestampMixin):
+    """签到规则：按连续签到天数发放积分/成长值，可循环。"""
+
+    __tablename__ = "mall_sign_rule"
+    id: Mapped[str] = mapped_column(String(64), primary_key=True, default=lambda: gen_id("msgnr"))
+    days: Mapped[int] = mapped_column(unique=True)
+    reward_integral: Mapped[int] = mapped_column(default=0)
+    reward_growth: Mapped[int] = mapped_column(default=0)
+    is_cycle: Mapped[bool] = mapped_column(Boolean, default=True)
+    status: Mapped[str] = mapped_column(String(16), default="on", index=True)
+
+
+class MallSignRecord(Base, TimestampMixin):
+    """签到记录：同一账号同一业务日唯一。"""
+
+    __tablename__ = "mall_sign_record"
+    id: Mapped[str] = mapped_column(String(64), primary_key=True, default=lambda: gen_id("msgnr"))
+    account_id: Mapped[str] = mapped_column(String(64), index=True)
+    sign_date: Mapped[str] = mapped_column(String(10))
+    days: Mapped[int] = mapped_column(default=1)
+    reward_integral: Mapped[int] = mapped_column(default=0)
+    reward_growth: Mapped[int] = mapped_column(default=0)
+    rule_id: Mapped[str] = mapped_column(String(64), default="")
+    __table_args__ = (
+        UniqueConstraint("account_id", "sign_date", name="uq_mall_sign_record_account_date"),
+    )
+
+
+class MallLuckdrawPrize(Base, TimestampMixin):
+    """积分抽奖奖品：weight 为权重（相对概率），stock=-1 表示不限量。"""
+
+    __tablename__ = "mall_luckdraw_prize"
+    id: Mapped[str] = mapped_column(String(64), primary_key=True, default=lambda: gen_id("mldp"))
+    name: Mapped[str] = mapped_column(String(128))
+    #: integral / coupon / product / none
+    prize_type: Mapped[str] = mapped_column(String(16), default="none")
+    value: Mapped[str] = mapped_column(String(128), default="")
+    weight: Mapped[int] = mapped_column(default=1)
+    stock: Mapped[int] = mapped_column(default=0)
+    status: Mapped[str] = mapped_column(String(16), default="on", index=True)
+    sort_order: Mapped[int] = mapped_column(default=0)
+
+
+class MallLuckdrawRecord(Base, TimestampMixin):
+    """抽奖记录：idempotency_key 唯一，重复请求返回同一结果不重复扣积分。"""
+
+    __tablename__ = "mall_luckdraw_record"
+    id: Mapped[str] = mapped_column(String(64), primary_key=True, default=lambda: gen_id("mldr"))
+    account_id: Mapped[str] = mapped_column(String(64), index=True)
+    prize_id: Mapped[str] = mapped_column(String(64), default="")
+    prize_name: Mapped[str] = mapped_column(String(128), default="")
+    prize_type: Mapped[str] = mapped_column(String(16), default="none")
+    cost_integral: Mapped[int] = mapped_column(default=0)
+    #: won（已发放）/ pending_fulfillment（商品待履约）/ none（谢谢参与）
+    result: Mapped[str] = mapped_column(String(32), default="none")
+    idempotency_key: Mapped[str | None] = mapped_column(String(128), default=None, unique=True)
+    request_id: Mapped[str] = mapped_column(String(128), default="")
+
+
+# ---------- 阶段 4：分销与提现体系 ----------
+
+
+class MallDistributionLevel(Base, TimestampMixin):
+    """分销等级：等级序号 + 佣金比例 + 升级条件。"""
+
+    __tablename__ = "mall_distribution_level"
+    id: Mapped[str] = mapped_column(String(64), primary_key=True, default=lambda: gen_id("mdlvl"))
+    name: Mapped[str] = mapped_column(String(64))
+    level: Mapped[int] = mapped_column(unique=True)
+    ratio: Mapped[Decimal] = mapped_column(DECIMAL(5, 4), default=Decimal("0.0500"))
+    #: none / order_count / invite_count / commission
+    condition_type: Mapped[str] = mapped_column(String(16), default="none")
+    condition_value: Mapped[Decimal] = mapped_column(DECIMAL(12, 2), default=Decimal("0.00"))
+    status: Mapped[str] = mapped_column(String(16), default="on", index=True)
+    sort_order: Mapped[int] = mapped_column(default=0)
+
+
+class MallDistributionMember(Base, TimestampMixin):
+    """分销会员：资格、冻结、邀请码与直接上级。"""
+
+    __tablename__ = "mall_distribution_member"
+    id: Mapped[str] = mapped_column(String(64), primary_key=True, default=lambda: gen_id("mdmem"))
+    account_id: Mapped[str] = mapped_column(String(64), unique=True)
+    level_id: Mapped[str] = mapped_column(String(64), default="")
+    is_distribution: Mapped[bool] = mapped_column(Boolean, default=False)
+    is_frozen: Mapped[bool] = mapped_column(Boolean, default=False)
+    invite_code: Mapped[str] = mapped_column(String(16), unique=True)
+    parent_account_id: Mapped[str] = mapped_column(String(64), default="", index=True)
+    applied_at: Mapped[datetime | None] = mapped_column(DATETIME(fsp=3), default=None)
+    approved_at: Mapped[datetime | None] = mapped_column(DATETIME(fsp=3), default=None)
+
+
+class MallDistributionApply(Base, TimestampMixin):
+    """分销申请记录：pending / approved / rejected。"""
+
+    __tablename__ = "mall_distribution_apply"
+    id: Mapped[str] = mapped_column(String(64), primary_key=True, default=lambda: gen_id("mdapp"))
+    account_id: Mapped[str] = mapped_column(String(64), index=True)
+    status: Mapped[str] = mapped_column(String(16), default="pending", index=True)
+    note: Mapped[str] = mapped_column(String(255), default="")
+    reviewer_note: Mapped[str] = mapped_column(String(255), default="")
+    reviewed_by: Mapped[str] = mapped_column(String(64), default="")
+    reviewed_at: Mapped[datetime | None] = mapped_column(DATETIME(fsp=3), default=None)
+
+
+class MallDistributionRelation(Base, TimestampMixin):
+    """上下级关系链：一个用户最多 3 层祖先。"""
+
+    __tablename__ = "mall_distribution_relation"
+    id: Mapped[str] = mapped_column(String(64), primary_key=True, default=lambda: gen_id("mdrel"))
+    account_id: Mapped[str] = mapped_column(String(64), index=True)
+    ancestor_account_id: Mapped[str] = mapped_column(String(64), index=True)
+    depth: Mapped[int] = mapped_column(default=1)
+    bound_at: Mapped[datetime] = mapped_column(DATETIME(fsp=3), default=utcnow)
+    __table_args__ = (
+        UniqueConstraint("account_id", "ancestor_account_id", name="uq_mall_distribution_relation"),
+        Index("ix_mall_distribution_relation_ancestor_depth", "ancestor_account_id", "depth"),
+    )
+
+
+class MallDistributionGoods(Base, TimestampMixin):
+    """分销商品配置：单品开关、比例与按等级覆盖比例。"""
+
+    __tablename__ = "mall_distribution_goods"
+    id: Mapped[str] = mapped_column(String(64), primary_key=True, default=lambda: gen_id("mdgood"))
+    product_id: Mapped[str] = mapped_column(String(64), unique=True)
+    is_distribution: Mapped[bool] = mapped_column(Boolean, default=True)
+    ratio: Mapped[Decimal] = mapped_column(DECIMAL(5, 4), default=Decimal("0.0000"))
+    level_ratios: Mapped[dict | None] = mapped_column(JSON)
+
+
+class MallDistributionOrderGoods(Base, TimestampMixin):
+    """佣金记录：order_item 实付基数为快照，唯一键防重复分佣。"""
+
+    __tablename__ = "mall_distribution_order_goods"
+    id: Mapped[str] = mapped_column(String(64), primary_key=True, default=lambda: gen_id("mdcog"))
+    order_id: Mapped[str] = mapped_column(String(64), index=True)
+    order_item_id: Mapped[str] = mapped_column(String(64), index=True)
+    account_id: Mapped[str] = mapped_column(String(64), index=True)
+    level: Mapped[int] = mapped_column(default=1)
+    ratio: Mapped[Decimal] = mapped_column(DECIMAL(5, 4), default=Decimal("0.0000"))
+    base_amount: Mapped[Decimal] = mapped_column(DECIMAL(12, 2), default=Decimal("0.00"))
+    commission_amount: Mapped[Decimal] = mapped_column(DECIMAL(12, 2), default=Decimal("0.00"))
+    #: pending / settled / invalid
+    status: Mapped[str] = mapped_column(String(16), default="pending", index=True)
+    settle_at: Mapped[datetime | None] = mapped_column(DATETIME(fsp=3), default=None)
+    invalid_reason: Mapped[str] = mapped_column(String(255), default="")
+    __table_args__ = (
+        UniqueConstraint("order_item_id", "account_id", "level", name="uq_mall_distribution_order_goods"),
+    )
+
+
+class MallWithdrawAccount(Base, TimestampMixin):
+    """用户提现账户：账户信息加密保存，列表仅返回脱敏值。"""
+
+    __tablename__ = "mall_withdraw_account"
+    id: Mapped[str] = mapped_column(String(64), primary_key=True, default=lambda: gen_id("mdwa"))
+    account_id: Mapped[str] = mapped_column(String(64), index=True)
+    channel: Mapped[str] = mapped_column(String(32), default="manual")
+    account_info: Mapped[str] = mapped_column(String(1024), default="")
+    account_info_masked: Mapped[str] = mapped_column(String(255), default="")
+    is_default: Mapped[bool] = mapped_column(Boolean, default=False)
+    status: Mapped[str] = mapped_column(String(16), default="on", index=True)
+
+
+class MallWithdrawLog(Base, TimestampMixin):
+    """提现申请操作日志：申请、审核、出款、失败、重试、取消。"""
+
+    __tablename__ = "mall_withdraw_log"
+    id: Mapped[str] = mapped_column(String(64), primary_key=True, default=lambda: gen_id("mdwlog"))
+    request_id: Mapped[str] = mapped_column(String(64), index=True)
+    action: Mapped[str] = mapped_column(String(32), default="")
+    operator_id: Mapped[str] = mapped_column(String(64), default="")
+    note: Mapped[str] = mapped_column(String(255), default="")
+    detail: Mapped[dict | None] = mapped_column(JSON)
+
+
+# ---------- 阶段 5：履约、自提、售后增强与打印 ----------
+
+
+class MallFreightTemplate(Base, TimestampMixin):
+    """运费模板：free 包邮 / fixed 统一运费 / region 按地区规则。"""
+
+    __tablename__ = "mall_freight_template"
+    id: Mapped[str] = mapped_column(String(64), primary_key=True, default=lambda: gen_id("mftpl"))
+    name: Mapped[str] = mapped_column(String(128))
+    #: free / fixed / region
+    type: Mapped[str] = mapped_column(String(16), default="fixed")
+    default_fee: Mapped[Decimal] = mapped_column(DECIMAL(12, 2), default=Decimal("0.00"))
+    #: 0 表示不设免运费门槛；商品小计达到门槛时免运费
+    free_threshold: Mapped[Decimal] = mapped_column(DECIMAL(12, 2), default=Decimal("0.00"))
+    status: Mapped[str] = mapped_column(String(16), default="on", index=True)
+    sort_order: Mapped[int] = mapped_column(default=0)
+
+
+class MallFreightRule(Base, TimestampMixin):
+    """地区运费规则：region_code 支持省市区文本片段或标准行政区划码。"""
+
+    __tablename__ = "mall_freight_rule"
+    id: Mapped[str] = mapped_column(String(64), primary_key=True, default=lambda: gen_id("mfrul"))
+    template_id: Mapped[str] = mapped_column(String(64), index=True)
+    region_code: Mapped[str] = mapped_column(String(64))
+    fee: Mapped[Decimal] = mapped_column(DECIMAL(12, 2), default=Decimal("0.00"))
+    status: Mapped[str] = mapped_column(String(16), default="on")
+    __table_args__ = (
+        UniqueConstraint("template_id", "region_code", name="uq_mall_freight_rule_region"),
+    )
+
+
+class MallExpressCompany(Base, TimestampMixin):
+    """快递公司字典：发货/面单使用 code 关联，不建外键。"""
+
+    __tablename__ = "mall_express_company"
+    id: Mapped[str] = mapped_column(String(64), primary_key=True, default=lambda: gen_id("mexpc"))
+    code: Mapped[str] = mapped_column(String(32), unique=True)
+    name: Mapped[str] = mapped_column(String(64))
+    logo_url: Mapped[str] = mapped_column(String(512), default="")
+    tracking_url: Mapped[str] = mapped_column(String(512), default="")
+    status: Mapped[str] = mapped_column(String(16), default="on", index=True)
+    sort_order: Mapped[int] = mapped_column(default=0)
+
+
+class MallDelivery(Base, TimestampMixin):
+    """发货单：一个订单当前一条主发货单，保留多包裹扩展字段。"""
+
+    __tablename__ = "mall_delivery"
+    id: Mapped[str] = mapped_column(String(64), primary_key=True, default=lambda: gen_id("mdele"))
+    order_id: Mapped[str] = mapped_column(String(64), index=True)
+    company_code: Mapped[str] = mapped_column(String(32), default="")
+    company_name: Mapped[str] = mapped_column(String(64), default="")
+    tracking_no: Mapped[str] = mapped_column(String(64), default="", index=True)
+    status: Mapped[str] = mapped_column(String(16), default="shipped")
+    shipped_at: Mapped[datetime | None] = mapped_column(DATETIME(fsp=3), default=None)
+    operator_id: Mapped[str] = mapped_column(String(64), default="")
+    extra: Mapped[dict | None] = mapped_column(JSON)
+
+
+class MallOrderLog(Base, TimestampMixin):
+    """订单操作日志：只记录非敏感摘要，前后值写入 detail（不打款/不存支付凭证）。"""
+
+    __tablename__ = "mall_order_log"
+    id: Mapped[str] = mapped_column(String(64), primary_key=True, default=lambda: gen_id("molog"))
+    order_id: Mapped[str] = mapped_column(String(64), index=True)
+    action: Mapped[str] = mapped_column(String(32), default="")
+    content: Mapped[str] = mapped_column(String(255), default="")
+    actor_id: Mapped[str] = mapped_column(String(64), default="")
+    actor_role: Mapped[str] = mapped_column(String(16), default="system")
+    detail: Mapped[dict | None] = mapped_column(JSON)
+
+
+class MallSelffetchShop(Base, TimestampMixin):
+    """自提门店：用户下单选择，核销员按门店归属校验。"""
+
+    __tablename__ = "mall_selffetch_shop"
+    id: Mapped[str] = mapped_column(String(64), primary_key=True, default=lambda: gen_id("mshop"))
+    name: Mapped[str] = mapped_column(String(128))
+    address: Mapped[str] = mapped_column(String(255), default="")
+    phone: Mapped[str] = mapped_column(String(32), default="")
+    business_hours: Mapped[str] = mapped_column(String(128), default="")
+    lat: Mapped[Decimal] = mapped_column(DECIMAL(10, 6), default=Decimal("0.000000"))
+    lng: Mapped[Decimal] = mapped_column(DECIMAL(10, 6), default=Decimal("0.000000"))
+    status: Mapped[str] = mapped_column(String(16), default="on", index=True)
+    sort_order: Mapped[int] = mapped_column(default=0)
+
+
+class MallSelffetchVerifier(Base, TimestampMixin):
+    """核销员：一个账号可绑定多个门店；核销时只允许所属门店订单。"""
+
+    __tablename__ = "mall_selffetch_verifier"
+    id: Mapped[str] = mapped_column(String(64), primary_key=True, default=lambda: gen_id("mver"))
+    shop_id: Mapped[str] = mapped_column(String(64), index=True)
+    account_id: Mapped[str] = mapped_column(String(64), index=True)
+    verifier_no: Mapped[str] = mapped_column(String(64), unique=True)
+    mobile: Mapped[str] = mapped_column(String(32), default="")
+    status: Mapped[str] = mapped_column(String(16), default="on", index=True)
+    __table_args__ = (
+        UniqueConstraint("shop_id", "account_id", name="uq_mall_selffetch_verifier_shop_account"),
+    )
+
+
+class MallVerification(Base, TimestampMixin):
+    """自提核销记录：order_id 唯一兜住并发重复核销。"""
+
+    __tablename__ = "mall_verification"
+    id: Mapped[str] = mapped_column(String(64), primary_key=True, default=lambda: gen_id("mverify"))
+    order_id: Mapped[str] = mapped_column(String(64), unique=True)
+    shop_id: Mapped[str] = mapped_column(String(64), index=True)
+    verifier_id: Mapped[str] = mapped_column(String(64), default="")
+    code: Mapped[str] = mapped_column(String(32), default="")
+    scene: Mapped[str] = mapped_column(String(16), default="selffetch")
+    verified_at: Mapped[datetime] = mapped_column(DATETIME(fsp=3), default=utcnow)
+    note: Mapped[str] = mapped_column(String(255), default="")
+
+
+class MallAfterSaleLog(Base, TimestampMixin):
+    """售后操作日志：申请、审核、退货物流、收货、拒绝收货、退款、取消、再次申请。"""
+
+    __tablename__ = "mall_after_sale_log"
+    id: Mapped[str] = mapped_column(String(64), primary_key=True, default=lambda: gen_id("maslog"))
+    request_id: Mapped[str] = mapped_column(String(64), index=True)
+    action: Mapped[str] = mapped_column(String(32), default="")
+    operator_id: Mapped[str] = mapped_column(String(64), default="")
+    operator_role: Mapped[str] = mapped_column(String(16), default="system")
+    note: Mapped[str] = mapped_column(String(255), default="")
+    detail: Mapped[dict | None] = mapped_column(JSON)
+
+
+class MallRefundOrder(Base, TimestampMixin):
+    """退款流水：按售后单幂等，记录渠道退款状态与失败原因，可由任务重试。"""
+
+    __tablename__ = "mall_refund_order"
+    id: Mapped[str] = mapped_column(String(64), primary_key=True, default=lambda: gen_id("mrord"))
+    refund_no: Mapped[str] = mapped_column(String(64), unique=True)
+    request_id: Mapped[str] = mapped_column(String(64), index=True)
+    order_id: Mapped[str] = mapped_column(String(64), index=True)
+    payment_id: Mapped[str] = mapped_column(String(64), default="")
+    account_id: Mapped[str] = mapped_column(String(64), default="")
+    amount: Mapped[Decimal] = mapped_column(DECIMAL(12, 2), default=Decimal("0.00"))
+    channel: Mapped[str] = mapped_column(String(32), default="")
+    #: pending / processing / success / failed
+    status: Mapped[str] = mapped_column(String(16), default="pending", index=True)
+    failure_reason: Mapped[str] = mapped_column(String(255), default="")
+    idempotency_key: Mapped[str | None] = mapped_column(String(128), unique=True)
+    channel_refund_no: Mapped[str] = mapped_column(String(128), default="")
+    attempts: Mapped[int] = mapped_column(default=0)
+    next_retry_at: Mapped[datetime | None] = mapped_column(DATETIME(fsp=3), default=None)
+    raw_payload: Mapped[dict | None] = mapped_column(JSON)
+
+
+class MallFaceSheetSender(Base, TimestampMixin):
+    """面单发件人信息。"""
+
+    __tablename__ = "mall_face_sheet_sender"
+    id: Mapped[str] = mapped_column(String(64), primary_key=True, default=lambda: gen_id("mfsnd"))
+    name: Mapped[str] = mapped_column(String(64))
+    mobile: Mapped[str] = mapped_column(String(32), default="")
+    address: Mapped[str] = mapped_column(String(255), default="")
+    company_code: Mapped[str] = mapped_column(String(32), default="")
+    is_default: Mapped[bool] = mapped_column(Boolean, default=False)
+    status: Mapped[str] = mapped_column(String(16), default="on", index=True)
+
+
+class MallFaceSheetTemplate(Base, TimestampMixin):
+    """电子面单模板：按快递公司配置模板 ID 与扩展参数。"""
+
+    __tablename__ = "mall_face_sheet_template"
+    id: Mapped[str] = mapped_column(String(64), primary_key=True, default=lambda: gen_id("mfstpl"))
+    company_code: Mapped[str] = mapped_column(String(32))
+    template_id: Mapped[str] = mapped_column(String(128), default="")
+    provider: Mapped[str] = mapped_column(String(32), default="mock")
+    config: Mapped[dict | None] = mapped_column(JSON)
+    status: Mapped[str] = mapped_column(String(16), default="on", index=True)
+    __table_args__ = (
+        UniqueConstraint("company_code", name="uq_mall_face_sheet_template_company"),
+    )
+
+
+class MallPrinter(Base, TimestampMixin):
+    """云打印机：配置加密保存，接口仅返回脱敏信息。"""
+
+    __tablename__ = "mall_printer"
+    id: Mapped[str] = mapped_column(String(64), primary_key=True, default=lambda: gen_id("mprnt"))
+    name: Mapped[str] = mapped_column(String(128))
+    sn: Mapped[str] = mapped_column(String(128), default="")
+    provider: Mapped[str] = mapped_column(String(32), default="mock")
+    config_encrypted: Mapped[str] = mapped_column(Text, default="")
+    status: Mapped[str] = mapped_column(String(16), default="on", index=True)
+    sort_order: Mapped[int] = mapped_column(default=0)
+    last_error: Mapped[str] = mapped_column(String(255), default="")
+    last_test_at: Mapped[datetime | None] = mapped_column(DATETIME(fsp=3), default=None)
+
+
+class MallPrintLog(Base, TimestampMixin):
+    """打印/面单任务日志：idempotency_key 唯一防重复打印。"""
+
+    __tablename__ = "mall_print_log"
+    id: Mapped[str] = mapped_column(String(64), primary_key=True, default=lambda: gen_id("mplog"))
+    order_id: Mapped[str] = mapped_column(String(64), default="", index=True)
+    printer_id: Mapped[str] = mapped_column(String(64), default="")
+    kind: Mapped[str] = mapped_column(String(16), default="print")
+    status: Mapped[str] = mapped_column(String(16), default="success", index=True)
+    request_id: Mapped[str] = mapped_column(String(128), default="")
+    idempotency_key: Mapped[str | None] = mapped_column(String(128), unique=True)
+    error: Mapped[str] = mapped_column(String(255), default="")
+    operator_id: Mapped[str] = mapped_column(String(64), default="")
+    detail: Mapped[dict | None] = mapped_column(JSON)
+
+
+# ---------- 阶段 6：平台配置、短信与消息模板 ----------
+
+
+class MallSmsLog(Base, TimestampMixin):
+    """短信发送记录：不保存验证码明文，只保存哈希与状态。"""
+
+    __tablename__ = "mall_sms_log"
+    id: Mapped[str] = mapped_column(String(64), primary_key=True, default=lambda: gen_id("msms"))
+    mobile: Mapped[str] = mapped_column(String(32), index=True)
+    purpose: Mapped[str] = mapped_column(String(32), default="")
+    template_code: Mapped[str] = mapped_column(String(64), default="")
+    provider: Mapped[str] = mapped_column(String(32), default="")
+    status: Mapped[str] = mapped_column(String(16), default="sent", index=True)
+    provider_msg_id: Mapped[str] = mapped_column(String(128), default="")
+    error: Mapped[str] = mapped_column(String(255), default="")
+    code_hash: Mapped[str] = mapped_column(String(64), default="")
+    ip: Mapped[str] = mapped_column(String(64), default="")
+    scene: Mapped[str] = mapped_column(String(16), default="code")
+
+
+class MallMessageTemplate(Base, TimestampMixin):
+    """消息模板：场景 + 渠道（site/sms/wechat）+ 标题/正文模板，{参数} 渲染。"""
+
+    __tablename__ = "mall_message_template"
+    id: Mapped[str] = mapped_column(String(64), primary_key=True, default=lambda: gen_id("mmtpl"))
+    scene: Mapped[str] = mapped_column(String(64), unique=True)
+    name: Mapped[str] = mapped_column(String(64), default="")
+    channels: Mapped[list | None] = mapped_column(JSON)
+    title: Mapped[str] = mapped_column(String(128), default="")
+    content: Mapped[str] = mapped_column(Text, default="")
+    status: Mapped[str] = mapped_column(String(16), default="on", index=True)
+    sort_order: Mapped[int] = mapped_column(default=0)
+
+
+class MallNotifyLog(Base, TimestampMixin):
+    """多渠道消息发送记录：同一业务幂等键 + 渠道只记录一次。"""
+
+    __tablename__ = "mall_notify_log"
+    id: Mapped[str] = mapped_column(String(64), primary_key=True, default=lambda: gen_id("mnlog"))
+    scene: Mapped[str] = mapped_column(String(64), default="", index=True)
+    channel: Mapped[str] = mapped_column(String(16), default="site")
+    account_id: Mapped[str] = mapped_column(String(64), default="", index=True)
+    target: Mapped[str] = mapped_column(String(128), default="")
+    title: Mapped[str] = mapped_column(String(128), default="")
+    content: Mapped[str] = mapped_column(Text, default="")
+    status: Mapped[str] = mapped_column(String(16), default="sent", index=True)
+    provider_msg_id: Mapped[str] = mapped_column(String(128), default="")
+    error: Mapped[str] = mapped_column(String(255), default="")
+    idempotency_key: Mapped[str | None] = mapped_column(String(128), unique=True)
+    payload: Mapped[dict | None] = mapped_column(JSON)
+
+
+class MallCronJob(Base, TimestampMixin):
+    """后台任务配置：key 只接受已注册的调度器 handler 白名单。"""
+
+    __tablename__ = "mall_cron_job"
+    id: Mapped[str] = mapped_column(String(64), primary_key=True, default=lambda: gen_id("mcron"))
+    name: Mapped[str] = mapped_column(String(128), default="")
+    key: Mapped[str] = mapped_column(String(64), unique=True)
+    cron: Mapped[str] = mapped_column(String(64), default="* * * * *")
+    enabled: Mapped[bool] = mapped_column(Boolean, default=True)
+    last_run_at: Mapped[datetime | None] = mapped_column(DATETIME(fsp=3), default=None)
+    last_result: Mapped[str] = mapped_column(Text, default="")
+    last_error: Mapped[str] = mapped_column(String(255), default="")
+    run_count: Mapped[int] = mapped_column(default=0)
+    fail_count: Mapped[int] = mapped_column(default=0)
+
+
+class MallUserAuth(Base, TimestampMixin):
+    """第三方账号绑定：微信小程序/公众号 openid 与 SaleBot 账号关联。"""
+
+    __tablename__ = "mall_user_auth"
+    id: Mapped[str] = mapped_column(String(64), primary_key=True, default=lambda: gen_id("muauth"))
+    account_id: Mapped[str] = mapped_column(String(64), index=True)
+    provider: Mapped[str] = mapped_column(String(32), default="wechat_mini")
+    openid: Mapped[str] = mapped_column(String(128), default="", index=True)
+    unionid: Mapped[str] = mapped_column(String(128), default="")
+    nickname: Mapped[str] = mapped_column(String(128), default="")
+    avatar: Mapped[str] = mapped_column(String(512), default="")
+    status: Mapped[str] = mapped_column(String(16), default="on")
+    __table_args__ = (
+        UniqueConstraint("provider", "openid", name="uq_mall_user_auth_provider_openid"),
+        UniqueConstraint("account_id", "provider", name="uq_mall_user_auth_account_provider"),
+    )

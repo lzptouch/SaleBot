@@ -5,18 +5,29 @@ from __future__ import annotations
 from typing import Any
 
 from fastapi import APIRouter, Depends, File, Form, UploadFile
+from fastapi.responses import PlainTextResponse
 from sqlalchemy import select
 
 from app.bootstrap.models import Account, Product
 from app.modules.mall import (
+    after_sale,
+    bargain,
     catalog,
     content,
+    distribution,
     files,
+    fulfillment,
     hot,
     live,
+    luckdraw,
+    marketing,
     member,
+    messaging,
     notify,
+    ops,
+    pickup,
     points,
+    printing,
     promotion,
     recharge,
     refund,
@@ -24,11 +35,16 @@ from app.modules.mall import (
     review,
     seckill,
     service,
+    sms,
+    statistics,
+    team,
     wallet,
+    wechat,
     withdraw,
 )
 from app.modules.mall import settings as mall_settings
-from app.modules.mall.models import MallBrand, MallSupplier, ProductSku
+from app.modules.mall import sign as sign_service
+from app.modules.mall.models import MallBrand, MallFreightTemplate, MallSupplier, ProductSku
 from app.modules.mall.money import money
 from app.platform.audit.service import audit
 from app.platform.identity.auth import require_permission
@@ -91,6 +107,9 @@ async def create_product(
                 raise DomainError("MALL_BRAND_NOT_FOUND", "品牌不存在", 422)
             if supplier_id and await db.get(MallSupplier, supplier_id) is None:
                 raise DomainError("MALL_SUPPLIER_NOT_FOUND", "供应商不存在", 422)
+            freight_template_id = str(payload.get("freight_template_id") or "").strip()
+            if freight_template_id and await db.get(MallFreightTemplate, freight_template_id) is None:
+                raise DomainError("MALL_FREIGHT_TEMPLATE_NOT_FOUND", "运费模板不存在", 422)
             product = Product(
                 sku=str(payload.get("sku") or "").strip() or f"SPU-{title[:16]}",
                 title=title,
@@ -114,6 +133,7 @@ async def create_product(
                 sales=0,
                 status=str(payload.get("status") or "draft"),
                 delivery_type=delivery_type,
+                freight_template_id=freight_template_id,
                 vendor=str(payload.get("vendor") or ""),
                 description=str(payload.get("description") or ""),
                 detail=str(payload.get("detail") or ""),
@@ -195,6 +215,11 @@ async def update_product(
                 product.min_price = product.price
             if "gallery" in payload:
                 product.gallery = payload.get("gallery")
+            if "freight_template_id" in payload:
+                freight_template_id = str(payload.get("freight_template_id") or "").strip()
+                if freight_template_id and await db.get(MallFreightTemplate, freight_template_id) is None:
+                    raise DomainError("MALL_FREIGHT_TEMPLATE_NOT_FOUND", "运费模板不存在", 422)
+                product.freight_template_id = freight_template_id
             await catalog.sync_product_aggregate(db, product.id)
             await db.flush()
             product_data = model_dict(product)
@@ -338,9 +363,46 @@ async def list_orders(
     status: str = "",
     page: int = 1,
     page_size: int = 20,
+    order_type: str = "",
+    order_source: str = "",
+    account_id: str = "",
+    keyword: str = "",
+    start_date: str = "",
+    end_date: str = "",
+    shipping_status: str = "",
+    include_deleted: bool = False,
     account: Account = Depends(require_permission("mall:order.read.all")),
 ):
-    return ok(await service.list_orders("", status=status, page=page, page_size=page_size, admin_view=True))
+    """订单列表：支持类型/来源/状态/时间/用户模糊筛选与软删查看。"""
+    return ok(await service.list_orders(
+        "", status=status, page=page, page_size=page_size, admin_view=True,
+        order_type=order_type, order_source=order_source, filter_account_id=account_id,
+        keyword=keyword, start_date=start_date, end_date=end_date,
+        shipping_status=shipping_status, include_deleted=include_deleted,
+    ))
+
+
+@router.get("/orders/export")
+async def export_orders(
+    status: str = "",
+    order_type: str = "",
+    order_source: str = "",
+    account_id: str = "",
+    keyword: str = "",
+    start_date: str = "",
+    end_date: str = "",
+    include_deleted: bool = False,
+    account: Account = Depends(require_permission("mall:order.manage")),
+):
+    """导出订单 CSV（权限 + 审计；行数上限由 mall.trading.order_export_limit 控制）。"""
+    filters = {
+        "status": status, "order_type": order_type, "order_source": order_source,
+        "filter_account_id": account_id, "keyword": keyword, "start_date": start_date,
+        "end_date": end_date, "include_deleted": include_deleted,
+    }
+    text = await ops.export_orders(filters)
+    await audit(account.id, account.primary_role, "mall.order.export", "mall_order", "", after={"filters": filters})
+    return PlainTextResponse(text, media_type="text/csv; charset=utf-8", headers={"Content-Disposition": "attachment; filename=mall-orders.csv"})
 
 
 @router.get("/orders/{order_id}")
@@ -357,9 +419,14 @@ async def ship_order(
     payload: dict[str, Any],
     account: Account = Depends(require_permission("mall:order.fulfill")),
 ):
-    logistics_no = str(payload.get("logistics_no") or "")
-    result = await service.ship_order(order_id, logistics_no)
-    await audit(account.id, account.primary_role, "mall.order.ship", "mall_order", order_id, after={"logistics_no": logistics_no})
+    logistics_no = str(payload.get("logistics_no") or payload.get("tracking_no") or "")
+    company_code = str(payload.get("company_code") or "")
+    tracking_no = str(payload.get("tracking_no") or logistics_no)
+    result = await service.ship_order(
+        order_id, logistics_no, company_code=company_code, tracking_no=tracking_no,
+        actor_id=account.id, actor_role=account.primary_role,
+    )
+    await audit(account.id, account.primary_role, "mall.order.ship", "mall_order", order_id, after={"company_code": company_code, "logistics_no": tracking_no, "idempotent": result.get("idempotent", False)})
     return ok(result)
 
 
@@ -533,7 +600,15 @@ async def admin_update_coupon(coupon_id: str, payload: dict[str, Any], account: 
 @router.post("/coupons/{coupon_id}/grant")
 async def admin_grant_coupon(coupon_id: str, payload: dict[str, Any], account: Account = Depends(require_permission("mall:product.manage"))):
     account_ids = [str(x) for x in payload.get("account_ids") or [] if str(x).strip()] or None
-    result = await promotion.grant_coupon(coupon_id, account_ids=account_ids)
+    source = str(payload.get("source") or "system")
+    if source not in {"system", "activity"}:
+        source = "system"
+    result = await promotion.grant_coupon(
+        coupon_id,
+        account_ids=account_ids,
+        source=source,
+        granted_by=account.id,
+    )
     await audit(account.id, account.primary_role, "mall.coupon.grant", "mall_coupon", coupon_id, after=result)
     return ok(result)
 
@@ -573,7 +648,7 @@ async def admin_refund_requests(status: str = "", order_id: str = "", page: int 
 async def admin_review_refund(request_id: str, payload: dict[str, Any], account: Account = Depends(require_permission("mall:order.read.all"))):
     """售后审核：approve（仅退款直接退款）/ reject；退货退款 approve 后等收货 confirm-receipt。"""
     action = str(payload.get("action") or "")
-    result = await refund.review_request(request_id, action, str(payload.get("note") or ""))
+    result = await refund.review_request(request_id, action, str(payload.get("note") or ""), actor_id=account.id, actor_role=account.primary_role)
     await audit(account.id, account.primary_role, f"mall.refund.{action}", "mall_refund_request", request_id, after={"status": result["status"]})
     return ok(result)
 
@@ -581,7 +656,7 @@ async def admin_review_refund(request_id: str, payload: dict[str, Any], account:
 @router.post("/refund-requests/{request_id}/receipt")
 async def admin_refund_receipt(request_id: str, payload: dict[str, Any], account: Account = Depends(require_permission("mall:order.read.all"))):
     """退货退款确认收货并执行退款。"""
-    result = await refund.confirm_receipt(request_id, str(payload.get("note") or ""))
+    result = await refund.confirm_receipt(request_id, str(payload.get("note") or ""), actor_id=account.id, actor_role=account.primary_role)
     await audit(account.id, account.primary_role, "mall.refund.receipt", "mall_refund_request", request_id, after={"status": result["status"]})
     return ok(result)
 
@@ -1273,3 +1348,1142 @@ async def admin_delete_ad(ad_id: str, account: Account = Depends(require_permiss
     result = await content.delete_ad(ad_id)
     await audit(account.id, account.primary_role, "mall.ad.delete", "mall_ad", ad_id, after=result)
     return ok(result)
+
+
+# ---------- 阶段 3：营销增长玩法 ----------
+
+
+@router.get("/coupons")
+async def admin_list_coupons(account: Account = Depends(require_permission("mall:coupon.manage"))):
+    return ok({"items": await promotion.list_coupons_admin()})
+
+
+@router.get("/coupons/grants")
+async def admin_coupon_grants(
+    coupon_id: str = "",
+    account_id: str = "",
+    source: str = "",
+    status: str = "",
+    page: int = 1,
+    page_size: int = 20,
+    account: Account = Depends(require_permission("mall:coupon.manage")),
+):
+    return ok(
+        await promotion.list_user_coupons_admin(
+            coupon_id=coupon_id,
+            account_id=account_id,
+            source=source,
+            status=status,
+            page=page,
+            page_size=page_size,
+        )
+    )
+
+
+@router.post("/seckill/items/batch-status")
+async def admin_batch_seckill_status(
+    payload: dict[str, Any],
+    account: Account = Depends(require_permission("mall:seckill.manage")),
+):
+    result = await seckill.batch_update_items(
+        [str(x) for x in payload.get("ids") or []], str(payload.get("status") or "")
+    )
+    await audit(account.id, account.primary_role, "mall.seckill.items.batch_status", "mall_seckill_item", "", after=result)
+    return ok(result)
+
+
+@router.get("/seckill/items/{item_id}")
+async def admin_seckill_item_detail(
+    item_id: str, account: Account = Depends(require_permission("mall:seckill.manage"))
+):
+    return ok(await seckill.get_item(item_id))
+
+
+@router.get("/team/activities")
+async def admin_team_activities(account: Account = Depends(require_permission("mall:team.manage"))):
+    return ok(await team.list_activities(admin=True))
+
+
+@router.post("/team/activities")
+async def admin_create_team_activity(
+    payload: dict[str, Any], account: Account = Depends(require_permission("mall:team.manage"))
+):
+    result = await team.save_activity(payload)
+    await audit(account.id, account.primary_role, "mall.team.activity.create", "mall_team_activity", result["id"], after=result)
+    return ok(result)
+
+
+@router.patch("/team/activities/{activity_id}")
+async def admin_update_team_activity(
+    activity_id: str,
+    payload: dict[str, Any],
+    account: Account = Depends(require_permission("mall:team.manage")),
+):
+    result = await team.save_activity(payload, activity_id=activity_id)
+    await audit(account.id, account.primary_role, "mall.team.activity.update", "mall_team_activity", activity_id, after=result)
+    return ok(result)
+
+
+@router.delete("/team/activities/{activity_id}")
+async def admin_delete_team_activity(
+    activity_id: str, account: Account = Depends(require_permission("mall:team.manage"))
+):
+    result = await team.delete_activity(activity_id)
+    await audit(account.id, account.primary_role, "mall.team.activity.delete", "mall_team_activity", activity_id, after=result)
+    return ok(result)
+
+
+@router.get("/team/founds")
+async def admin_team_founds(
+    activity_id: str = "",
+    status: str = "",
+    page: int = 1,
+    page_size: int = 20,
+    account: Account = Depends(require_permission("mall:team.manage")),
+):
+    return ok(await team.list_founds_admin(activity_id=activity_id, status=status, page=page, page_size=page_size))
+
+
+@router.get("/team/founds/{found_id}")
+async def admin_team_found_detail(
+    found_id: str, account: Account = Depends(require_permission("mall:team.manage"))
+):
+    return ok(await team.get_found(found_id))
+
+
+@router.post("/team/founds/{found_id}/close")
+async def admin_close_team_found(
+    found_id: str,
+    payload: dict[str, Any] | None = None,
+    account: Account = Depends(require_permission("mall:team.manage")),
+):
+    result = await team.close_found(found_id, note=str((payload or {}).get("note") or "后台关闭拼团"))
+    await audit(account.id, account.primary_role, "mall.team.found.close", "mall_team_found", found_id, after=result)
+    return ok(result)
+
+
+@router.get("/bargain/activities")
+async def admin_bargain_activities(account: Account = Depends(require_permission("mall:bargain.manage"))):
+    return ok(await bargain.list_bargains(admin=True))
+
+
+@router.post("/bargain/activities")
+async def admin_create_bargain(
+    payload: dict[str, Any], account: Account = Depends(require_permission("mall:bargain.manage"))
+):
+    result = await bargain.save_bargain(payload)
+    await audit(account.id, account.primary_role, "mall.bargain.create", "mall_bargain", result["id"], after=result)
+    return ok(result)
+
+
+@router.patch("/bargain/activities/{bargain_id}")
+async def admin_update_bargain(
+    bargain_id: str,
+    payload: dict[str, Any],
+    account: Account = Depends(require_permission("mall:bargain.manage")),
+):
+    result = await bargain.save_bargain(payload, bargain_id=bargain_id)
+    await audit(account.id, account.primary_role, "mall.bargain.update", "mall_bargain", bargain_id, after=result)
+    return ok(result)
+
+
+@router.delete("/bargain/activities/{bargain_id}")
+async def admin_delete_bargain(
+    bargain_id: str, account: Account = Depends(require_permission("mall:bargain.manage"))
+):
+    result = await bargain.delete_bargain(bargain_id)
+    await audit(account.id, account.primary_role, "mall.bargain.delete", "mall_bargain", bargain_id, after=result)
+    return ok(result)
+
+
+@router.get("/bargain/launches")
+async def admin_bargain_launches(
+    bargain_id: str = "",
+    status: str = "",
+    page: int = 1,
+    page_size: int = 20,
+    account: Account = Depends(require_permission("mall:bargain.manage")),
+):
+    return ok(await bargain.list_launches_admin(bargain_id=bargain_id, status=status, page=page, page_size=page_size))
+
+
+@router.get("/bargain/launches/{launch_id}/knives")
+async def admin_bargain_knives(
+    launch_id: str, account: Account = Depends(require_permission("mall:bargain.manage"))
+):
+    return ok(await bargain.list_knives_admin(launch_id))
+
+
+@router.get("/sign/rules")
+async def admin_sign_rules(account: Account = Depends(require_permission("mall:sign.manage"))):
+    return ok({"items": await sign_service.list_rules(admin=True)})
+
+
+@router.post("/sign/rules")
+async def admin_create_sign_rule(
+    payload: dict[str, Any], account: Account = Depends(require_permission("mall:sign.manage"))
+):
+    result = await sign_service.save_rule(payload)
+    await audit(account.id, account.primary_role, "mall.sign.rule.create", "mall_sign_rule", result["id"], after=result)
+    return ok(result)
+
+
+@router.patch("/sign/rules/{rule_id}")
+async def admin_update_sign_rule(
+    rule_id: str,
+    payload: dict[str, Any],
+    account: Account = Depends(require_permission("mall:sign.manage")),
+):
+    result = await sign_service.save_rule(payload, rule_id=rule_id)
+    await audit(account.id, account.primary_role, "mall.sign.rule.update", "mall_sign_rule", rule_id, after=result)
+    return ok(result)
+
+
+@router.delete("/sign/rules/{rule_id}")
+async def admin_delete_sign_rule(
+    rule_id: str, account: Account = Depends(require_permission("mall:sign.manage"))
+):
+    result = await sign_service.delete_rule(rule_id)
+    await audit(account.id, account.primary_role, "mall.sign.rule.delete", "mall_sign_rule", rule_id, after=result)
+    return ok(result)
+
+
+@router.get("/sign/records")
+async def admin_sign_records(
+    account_id: str = "",
+    page: int = 1,
+    page_size: int = 20,
+    account: Account = Depends(require_permission("mall:sign.manage")),
+):
+    return ok(await sign_service.list_records_admin(account_id=account_id, page=page, page_size=page_size))
+
+
+@router.get("/luckdraw/prizes")
+async def admin_luckdraw_prizes(account: Account = Depends(require_permission("mall:luckdraw.manage"))):
+    return ok({"items": await luckdraw.list_prizes(admin=True)})
+
+
+@router.post("/luckdraw/prizes")
+async def admin_create_luckdraw_prize(
+    payload: dict[str, Any], account: Account = Depends(require_permission("mall:luckdraw.manage"))
+):
+    result = await luckdraw.save_prize(payload)
+    await audit(account.id, account.primary_role, "mall.luckdraw.prize.create", "mall_luckdraw_prize", result["id"], after=result)
+    return ok(result)
+
+
+@router.patch("/luckdraw/prizes/{prize_id}")
+async def admin_update_luckdraw_prize(
+    prize_id: str,
+    payload: dict[str, Any],
+    account: Account = Depends(require_permission("mall:luckdraw.manage")),
+):
+    result = await luckdraw.save_prize(payload, prize_id=prize_id)
+    await audit(account.id, account.primary_role, "mall.luckdraw.prize.update", "mall_luckdraw_prize", prize_id, after=result)
+    return ok(result)
+
+
+@router.delete("/luckdraw/prizes/{prize_id}")
+async def admin_delete_luckdraw_prize(
+    prize_id: str, account: Account = Depends(require_permission("mall:luckdraw.manage"))
+):
+    result = await luckdraw.delete_prize(prize_id)
+    await audit(account.id, account.primary_role, "mall.luckdraw.prize.delete", "mall_luckdraw_prize", prize_id, after=result)
+    return ok(result)
+
+
+@router.get("/luckdraw/records")
+async def admin_luckdraw_records(
+    account_id: str = "",
+    prize_id: str = "",
+    page: int = 1,
+    page_size: int = 20,
+    account: Account = Depends(require_permission("mall:luckdraw.manage")),
+):
+    return ok(await luckdraw.list_records_admin(account_id=account_id, prize_id=prize_id, page=page, page_size=page_size))
+
+
+@router.get("/luckdraw/config")
+async def admin_luckdraw_config(account: Account = Depends(require_permission("mall:luckdraw.manage"))):
+    return ok(await luckdraw.get_config())
+
+
+@router.put("/luckdraw/config")
+async def admin_save_luckdraw_config(
+    payload: dict[str, Any], account: Account = Depends(require_permission("mall:luckdraw.manage"))
+):
+    result = await luckdraw.save_config(payload)
+    await audit(account.id, account.primary_role, "mall.luckdraw.config", "system_config", luckdraw.CONFIG_KEY, after=result)
+    return ok(result)
+
+
+@router.get("/marketing/config")
+async def admin_marketing_config(account: Account = Depends(require_permission("mall:marketing.config"))):
+    return ok(await marketing.get_config())
+
+
+@router.put("/marketing/config")
+async def admin_save_marketing_config(
+    payload: dict[str, Any], account: Account = Depends(require_permission("mall:marketing.config"))
+):
+    before = await marketing.get_config()
+    result = await marketing.save_config(payload)
+    await audit(
+        account.id,
+        account.primary_role,
+        "mall.marketing.config",
+        "system_config",
+        marketing.CONFIG_KEY,
+        before=before,
+        after=result,
+    )
+    return ok(result)
+
+
+# ---------- 阶段 4：分销与提现 ----------
+
+
+@router.get("/distribution/settings")
+async def admin_distribution_settings(
+    account: Account = Depends(require_permission("mall:distribution.manage")),
+):
+    return ok(await distribution.get_config())
+
+
+@router.put("/distribution/settings")
+async def admin_save_distribution_settings(
+    payload: dict[str, Any],
+    account: Account = Depends(require_permission("mall:distribution.manage")),
+):
+    before = await distribution.get_config()
+    result = await distribution.save_config(payload)
+    await audit(
+        account.id, account.primary_role, "mall.distribution.settings", "system_config",
+        distribution.CONFIG_KEY, before=before, after=result,
+    )
+    return ok(result)
+
+
+@router.get("/distribution/applications")
+async def admin_distribution_applications(
+    status: str = "",
+    page: int = 1,
+    page_size: int = 20,
+    account: Account = Depends(require_permission("mall:distribution.manage")),
+):
+    return ok(await distribution.list_applications(status=status, page=page, page_size=page_size))
+
+
+@router.post("/distribution/applications/{application_id}/review")
+async def admin_review_distribution_application(
+    application_id: str,
+    payload: dict[str, Any],
+    account: Account = Depends(require_permission("mall:distribution.manage")),
+):
+    action = str(payload.get("action") or "")
+    result = await distribution.review_application(
+        application_id, action, reviewer_id=account.id, note=str(payload.get("note") or "")
+    )
+    await audit(
+        account.id, account.primary_role, f"mall.distribution.apply.{action}",
+        "mall_distribution_apply", application_id, after=result,
+    )
+    return ok(result)
+
+
+@router.get("/distribution/members")
+async def admin_distribution_members(
+    is_distribution: bool | None = None,
+    frozen: bool | None = None,
+    keyword: str = "",
+    page: int = 1,
+    page_size: int = 20,
+    account: Account = Depends(require_permission("mall:distribution.manage")),
+):
+    return ok(
+        await distribution.list_members(
+            is_distribution=is_distribution, frozen=frozen, keyword=keyword, page=page, page_size=page_size
+        )
+    )
+
+
+@router.post("/distribution/members/{member_id}/freeze")
+async def admin_freeze_distribution_member(
+    member_id: str,
+    account: Account = Depends(require_permission("mall:distribution.manage")),
+):
+    result = await distribution.set_frozen(member_id, True)
+    await audit(
+        account.id, account.primary_role, "mall.distribution.member.freeze",
+        "mall_distribution_member", member_id, after={"is_frozen": True},
+    )
+    return ok(result)
+
+
+@router.post("/distribution/members/{member_id}/unfreeze")
+async def admin_unfreeze_distribution_member(
+    member_id: str,
+    account: Account = Depends(require_permission("mall:distribution.manage")),
+):
+    result = await distribution.set_frozen(member_id, False)
+    await audit(
+        account.id, account.primary_role, "mall.distribution.member.unfreeze",
+        "mall_distribution_member", member_id, after={"is_frozen": False},
+    )
+    return ok(result)
+
+
+@router.patch("/distribution/members/{member_id}")
+async def admin_update_distribution_member(
+    member_id: str,
+    payload: dict[str, Any],
+    account: Account = Depends(require_permission("mall:distribution.manage")),
+):
+    result = await distribution.set_member_level(member_id, str(payload.get("level_id") or ""))
+    await audit(
+        account.id, account.primary_role, "mall.distribution.member.level",
+        "mall_distribution_member", member_id, after={"level_id": result.get("level_id", "")},
+    )
+    return ok(result)
+
+
+@router.get("/distribution/levels")
+async def admin_distribution_levels(
+    account: Account = Depends(require_permission("mall:distribution.manage")),
+):
+    return ok({"items": await distribution.list_levels(admin=True)})
+
+
+@router.post("/distribution/levels")
+async def admin_create_distribution_level(
+    payload: dict[str, Any],
+    account: Account = Depends(require_permission("mall:distribution.manage")),
+):
+    result = await distribution.save_level(payload)
+    await audit(
+        account.id, account.primary_role, "mall.distribution.level.create",
+        "mall_distribution_level", result["id"], after=result,
+    )
+    return ok(result)
+
+
+@router.patch("/distribution/levels/{level_id}")
+async def admin_update_distribution_level(
+    level_id: str,
+    payload: dict[str, Any],
+    account: Account = Depends(require_permission("mall:distribution.manage")),
+):
+    result = await distribution.save_level(payload, level_id=level_id)
+    await audit(
+        account.id, account.primary_role, "mall.distribution.level.update",
+        "mall_distribution_level", level_id, after=result,
+    )
+    return ok(result)
+
+
+@router.delete("/distribution/levels/{level_id}")
+async def admin_delete_distribution_level(
+    level_id: str,
+    account: Account = Depends(require_permission("mall:distribution.manage")),
+):
+    result = await distribution.delete_level(level_id)
+    await audit(
+        account.id, account.primary_role, "mall.distribution.level.delete",
+        "mall_distribution_level", level_id, after=result,
+    )
+    return ok(result)
+
+
+@router.get("/distribution/goods")
+async def admin_distribution_goods(
+    account: Account = Depends(require_permission("mall:distribution.manage")),
+):
+    return ok(await distribution.list_goods(admin=True))
+
+
+@router.post("/distribution/goods")
+async def admin_save_distribution_goods(
+    payload: dict[str, Any],
+    account: Account = Depends(require_permission("mall:distribution.manage")),
+):
+    result = await distribution.upsert_goods(payload)
+    await audit(
+        account.id, account.primary_role, "mall.distribution.goods.save",
+        "mall_distribution_goods", result["id"], after=result,
+    )
+    return ok(result)
+
+
+@router.delete("/distribution/goods/{goods_id}")
+async def admin_delete_distribution_goods(
+    goods_id: str,
+    account: Account = Depends(require_permission("mall:distribution.manage")),
+):
+    result = await distribution.delete_goods(goods_id)
+    await audit(
+        account.id, account.primary_role, "mall.distribution.goods.delete",
+        "mall_distribution_goods", goods_id, after=result,
+    )
+    return ok(result)
+
+
+@router.get("/distribution/commissions")
+async def admin_distribution_commissions(
+    account_id: str = "",
+    status: str = "",
+    order_id: str = "",
+    page: int = 1,
+    page_size: int = 20,
+    account: Account = Depends(require_permission("mall:distribution.manage")),
+):
+    return ok(
+        await distribution.list_commissions(
+            account_id=account_id, status=status, order_id=order_id, page=page, page_size=page_size
+        )
+    )
+
+
+@router.get("/distribution/commissions/export")
+async def admin_export_distribution_commissions(
+    account_id: str = "",
+    status: str = "",
+    account: Account = Depends(require_permission("mall:distribution.manage")),
+):
+    csv_text = await distribution.export_commissions_csv(account_id=account_id, status=status)
+    return PlainTextResponse(csv_text, media_type="text/csv")
+
+
+@router.post("/distribution/commissions/settle")
+async def admin_settle_distribution_commissions(
+    account: Account = Depends(require_permission("mall:distribution.manage")),
+):
+    result = await distribution.settle_pending()
+    await audit(
+        account.id, account.primary_role, "mall.distribution.commissions.settle",
+        "mall_distribution_order_goods", "", after=result,
+    )
+    return ok(result)
+
+
+@router.post("/distribution/orders/{order_id}/generate")
+async def admin_generate_distribution_commissions(
+    order_id: str,
+    account: Account = Depends(require_permission("mall:distribution.manage")),
+):
+    result = await distribution.generate_for_order(order_id)
+    await audit(
+        account.id, account.primary_role, "mall.distribution.order.generate",
+        "order", order_id, after=result,
+    )
+    return ok(result)
+
+
+@router.post("/distribution/rebuild-relations")
+async def admin_rebuild_distribution_relations(
+    account: Account = Depends(require_permission("mall:distribution.manage")),
+):
+    result = await distribution.rebuild_relations(operator_id=account.id)
+    await audit(
+        account.id, account.primary_role, "mall.distribution.relations.rebuild",
+        "mall_distribution_relation", "", after=result,
+    )
+    return ok(result)
+
+
+@router.get("/withdrawals/export")
+async def admin_export_withdrawals(
+    status: str = "",
+    account: Account = Depends(require_permission("mall:withdraw.manage")),
+):
+    csv_text = await withdraw.export_csv(status=status)
+    return PlainTextResponse(csv_text, media_type="text/csv")
+
+
+@router.get("/withdrawals/{request_id}")
+async def admin_withdrawal_detail(
+    request_id: str,
+    account: Account = Depends(require_permission("mall:withdraw.manage")),
+):
+    return ok(await withdraw.get_request("", request_id, admin_view=True))
+
+
+@router.post("/withdrawals/{request_id}/process")
+async def admin_process_withdrawal(
+    request_id: str,
+    payload: dict[str, Any] | None = None,
+    account: Account = Depends(require_permission("mall:withdraw.manage")),
+):
+    result = await withdraw.start_processing(
+        request_id, operator_id=account.id, note=str((payload or {}).get("note") or "")
+    )
+    await audit(
+        account.id, account.primary_role, "mall.withdraw.process",
+        "mall_withdraw_request", request_id, after={"status": result["status"]},
+    )
+    return ok(result)
+
+
+@router.post("/withdrawals/{request_id}/fail")
+async def admin_fail_withdrawal(
+    request_id: str,
+    payload: dict[str, Any],
+    account: Account = Depends(require_permission("mall:withdraw.manage")),
+):
+    result = await withdraw.fail(
+        request_id, operator_id=account.id, reason=str(payload.get("reason") or "")
+    )
+    await audit(
+        account.id, account.primary_role, "mall.withdraw.fail",
+        "mall_withdraw_request", request_id, after={"status": result["status"]},
+    )
+    return ok(result)
+
+
+@router.post("/withdrawals/{request_id}/retry")
+async def admin_retry_withdrawal(
+    request_id: str,
+    payload: dict[str, Any] | None = None,
+    account: Account = Depends(require_permission("mall:withdraw.manage")),
+):
+    result = await withdraw.retry(
+        request_id, operator_id=account.id, note=str((payload or {}).get("note") or "")
+    )
+    await audit(
+        account.id, account.primary_role, "mall.withdraw.retry",
+        "mall_withdraw_request", request_id, after={"status": result["status"]},
+    )
+    return ok(result)
+
+
+# ============================================================================
+# 阶段 5 管理端：运费模板、快递/发货单、订单日志/备注/软删/改快递
+# ============================================================================
+
+
+@router.get("/freight-templates")
+async def admin_freight_templates(account: Account = Depends(require_permission("mall:freight.manage"))):
+    return ok({"items": await fulfillment.list_freight_templates()})
+
+
+@router.post("/freight-templates")
+async def admin_create_freight_template(payload: dict[str, Any], account: Account = Depends(require_permission("mall:freight.manage"))):
+    result = await fulfillment.save_freight_template(payload)
+    await audit(account.id, account.primary_role, "mall.freight.create", "mall_freight_template", result["id"], after=result)
+    return ok(result)
+
+
+@router.patch("/freight-templates/{template_id}")
+async def admin_update_freight_template(template_id: str, payload: dict[str, Any], account: Account = Depends(require_permission("mall:freight.manage"))):
+    result = await fulfillment.save_freight_template(payload, template_id)
+    await audit(account.id, account.primary_role, "mall.freight.update", "mall_freight_template", template_id, after=result)
+    return ok(result)
+
+
+@router.delete("/freight-templates/{template_id}")
+async def admin_delete_freight_template(template_id: str, account: Account = Depends(require_permission("mall:freight.manage"))):
+    result = await fulfillment.delete_freight_template(template_id)
+    await audit(account.id, account.primary_role, "mall.freight.delete", "mall_freight_template", template_id, after=result)
+    return ok(result)
+
+
+@router.get("/express-companies")
+async def admin_express_companies(account: Account = Depends(require_permission("mall:delivery.manage"))):
+    return ok({"items": await fulfillment.list_express_companies(admin=True)})
+
+
+@router.post("/express-companies")
+async def admin_create_express_company(payload: dict[str, Any], account: Account = Depends(require_permission("mall:delivery.manage"))):
+    result = await fulfillment.save_express_company(payload)
+    await audit(account.id, account.primary_role, "mall.express.create", "mall_express_company", result["id"], after=result)
+    return ok(result)
+
+
+@router.patch("/express-companies/{company_id}")
+async def admin_update_express_company(company_id: str, payload: dict[str, Any], account: Account = Depends(require_permission("mall:delivery.manage"))):
+    result = await fulfillment.save_express_company(payload, company_id)
+    await audit(account.id, account.primary_role, "mall.express.update", "mall_express_company", company_id, after=result)
+    return ok(result)
+
+
+@router.delete("/express-companies/{company_id}")
+async def admin_delete_express_company(company_id: str, account: Account = Depends(require_permission("mall:delivery.manage"))):
+    result = await fulfillment.delete_express_company(company_id)
+    await audit(account.id, account.primary_role, "mall.express.delete", "mall_express_company", company_id, after=result)
+    return ok(result)
+
+
+@router.get("/deliveries")
+async def admin_deliveries(order_id: str = "", company_code: str = "", page: int = 1, page_size: int = 20, account: Account = Depends(require_permission("mall:delivery.manage"))):
+    return ok(await fulfillment.list_deliveries(order_id=order_id, company_code=company_code, page=page, page_size=page_size))
+
+
+@router.get("/orders/{order_id}/logs")
+async def admin_order_logs(order_id: str, account: Account = Depends(require_permission("mall:order.read.all"))):
+    await service.get_order_detail(order_id, admin_view=True)
+    return ok({"items": await fulfillment.list_order_logs(order_id)})
+
+
+@router.post("/orders/{order_id}/notes")
+async def admin_order_note(order_id: str, payload: dict[str, Any], account: Account = Depends(require_permission("mall:order.manage"))):
+    result = await fulfillment.add_admin_note(order_id, str(payload.get("note") or ""), account.id, account.primary_role)
+    await audit(account.id, account.primary_role, "mall.order.note", "mall_order", order_id, after={"admin_remark": result["admin_remark"]})
+    return ok(result)
+
+
+@router.post("/orders/{order_id}/change-delivery")
+async def admin_change_delivery(order_id: str, payload: dict[str, Any], account: Account = Depends(require_permission("mall:order.fulfill"))):
+    result = await fulfillment.change_delivery(order_id, payload, account.id, account.primary_role)
+    await audit(account.id, account.primary_role, "mall.order.change_delivery", "mall_order", order_id, after={"company_code": payload.get("company_code"), "tracking_no": payload.get("tracking_no") or payload.get("logistics_no")})
+    return ok(result)
+
+
+@router.delete("/orders/{order_id}")
+async def admin_delete_order(order_id: str, account: Account = Depends(require_permission("mall:order.manage"))):
+    result = await fulfillment.soft_delete_order(order_id, account.id, account.primary_role)
+    await audit(account.id, account.primary_role, "mall.order.delete", "mall_order", order_id, after=result)
+    return ok(result)
+
+
+@router.post("/orders/{order_id}/restore")
+async def admin_restore_order(order_id: str, account: Account = Depends(require_permission("mall:order.manage"))):
+    result = await fulfillment.restore_order(order_id, account.id, account.primary_role)
+    await audit(account.id, account.primary_role, "mall.order.restore", "mall_order", order_id, after=result)
+    return ok(result)
+
+
+# ============================================================================
+# 阶段 5 管理端：自提门店、核销员与核销
+# ============================================================================
+
+
+@router.get("/selffetch/shops")
+async def admin_selffetch_shops(account: Account = Depends(require_permission("mall:selffetch.manage"))):
+    return ok({"items": await pickup.list_shops(admin=True)})
+
+
+@router.post("/selffetch/shops")
+async def admin_create_shop(payload: dict[str, Any], account: Account = Depends(require_permission("mall:selffetch.manage"))):
+    result = await pickup.save_shop(payload)
+    await audit(account.id, account.primary_role, "mall.selffetch.shop.create", "mall_selffetch_shop", result["id"], after=result)
+    return ok(result)
+
+
+@router.patch("/selffetch/shops/{shop_id}")
+async def admin_update_shop(shop_id: str, payload: dict[str, Any], account: Account = Depends(require_permission("mall:selffetch.manage"))):
+    result = await pickup.save_shop(payload, shop_id)
+    await audit(account.id, account.primary_role, "mall.selffetch.shop.update", "mall_selffetch_shop", shop_id, after=result)
+    return ok(result)
+
+
+@router.delete("/selffetch/shops/{shop_id}")
+async def admin_delete_shop(shop_id: str, account: Account = Depends(require_permission("mall:selffetch.manage"))):
+    result = await pickup.delete_shop(shop_id)
+    await audit(account.id, account.primary_role, "mall.selffetch.shop.delete", "mall_selffetch_shop", shop_id, after=result)
+    return ok(result)
+
+
+@router.get("/selffetch/verifiers")
+async def admin_verifiers(shop_id: str = "", account: Account = Depends(require_permission("mall:selffetch.manage"))):
+    return ok({"items": await pickup.list_verifiers(shop_id=shop_id)})
+
+
+@router.post("/selffetch/verifiers")
+async def admin_create_verifier(payload: dict[str, Any], account: Account = Depends(require_permission("mall:selffetch.manage"))):
+    result = await pickup.save_verifier(payload)
+    await audit(account.id, account.primary_role, "mall.selffetch.verifier.create", "mall_selffetch_verifier", result["id"], after=result)
+    return ok(result)
+
+
+@router.patch("/selffetch/verifiers/{verifier_id}")
+async def admin_update_verifier(verifier_id: str, payload: dict[str, Any], account: Account = Depends(require_permission("mall:selffetch.manage"))):
+    result = await pickup.save_verifier(payload, verifier_id)
+    await audit(account.id, account.primary_role, "mall.selffetch.verifier.update", "mall_selffetch_verifier", verifier_id, after=result)
+    return ok(result)
+
+
+@router.delete("/selffetch/verifiers/{verifier_id}")
+async def admin_delete_verifier(verifier_id: str, account: Account = Depends(require_permission("mall:selffetch.manage"))):
+    result = await pickup.delete_verifier(verifier_id)
+    await audit(account.id, account.primary_role, "mall.selffetch.verifier.delete", "mall_selffetch_verifier", verifier_id, after=result)
+    return ok(result)
+
+
+@router.get("/selffetch/verifiable-orders")
+async def admin_verifiable_orders(shop_id: str = "", account: Account = Depends(require_permission("mall:selffetch.verify"))):
+    actor_role = "admin" if account.primary_role == "admin" else account.primary_role
+    return ok(await pickup.verifiable_orders(account.id, actor_role=actor_role, shop_id=shop_id))
+
+
+@router.post("/selffetch/verify")
+async def admin_verify_order(payload: dict[str, Any], account: Account = Depends(require_permission("mall:selffetch.verify"))):
+    actor_role = "admin" if account.primary_role == "admin" else account.primary_role
+    result = await pickup.verify_order(
+        str(payload.get("code") or ""), order_id=str(payload.get("order_id") or ""),
+        verifier_account_id=account.id, actor_role=actor_role, note=str(payload.get("note") or ""),
+    )
+    await audit(account.id, account.primary_role, "mall.selffetch.verify", "mall_order", result["order"]["id"], after={"idempotent": result.get("idempotent", False), "shop_id": result["order"].get("selffetch_shop_id")})
+    return ok(result)
+
+
+@router.get("/verifications")
+async def admin_verifications(shop_id: str = "", order_id: str = "", page: int = 1, page_size: int = 20, account: Account = Depends(require_permission("mall:selffetch.verify"))):
+    return ok(await pickup.list_verifications(shop_id=shop_id, order_id=order_id, page=page, page_size=page_size))
+
+
+# ============================================================================
+# 阶段 5 管理端：售后增强、退款流水
+# ============================================================================
+
+
+@router.get("/refund-orders")
+async def admin_refund_orders(status: str = "", order_id: str = "", page: int = 1, page_size: int = 20, account: Account = Depends(require_permission("mall:after-sale.manage"))):
+    return ok(await after_sale.list_refund_orders(status=status, order_id=order_id, page=page, page_size=page_size))
+
+
+@router.get("/refund-orders/export")
+async def admin_export_refund_orders(account: Account = Depends(require_permission("mall:after-sale.manage"))):
+    data = await after_sale.list_refund_orders(page=1, page_size=100)
+    import csv as _csv
+    import io as _io
+
+    buffer = _io.StringIO()
+    writer = _csv.writer(buffer)
+    writer.writerow(["退款单号", "售后单ID", "订单ID", "金额", "渠道", "状态", "失败原因", "渠道退款号", "尝试次数", "创建时间"])
+    for row in data["items"]:
+        writer.writerow([row.get("refund_no", ""), row.get("request_id", ""), row.get("order_id", ""), row.get("amount", 0), row.get("channel", ""), row.get("status", ""), row.get("failure_reason", ""), row.get("channel_refund_no", ""), row.get("attempts", 0), row.get("created_at", "")])
+    await audit(account.id, account.primary_role, "mall.refund_orders.export", "mall_refund_order", "", after={"count": data["total"]})
+    return PlainTextResponse("\ufeff" + buffer.getvalue(), media_type="text/csv; charset=utf-8", headers={"Content-Disposition": "attachment; filename=mall-refund-orders.csv"})
+
+
+@router.post("/refund-orders/{refund_order_id}/fail")
+async def admin_fail_refund_order(refund_order_id: str, payload: dict[str, Any], account: Account = Depends(require_permission("mall:after-sale.manage"))):
+    result = await after_sale.fail_refund_order(refund_order_id, str(payload.get("reason") or "渠道退款失败"), account.id, account.primary_role)
+    await audit(account.id, account.primary_role, "mall.refund_order.fail", "mall_refund_order", refund_order_id, after=result)
+    return ok(result)
+
+
+@router.post("/refund-orders/{refund_order_id}/retry")
+async def admin_retry_refund_order(refund_order_id: str, account: Account = Depends(require_permission("mall:after-sale.manage"))):
+    result = await after_sale.retry_refund_order(refund_order_id, account.id, account.primary_role)
+    await audit(account.id, account.primary_role, "mall.refund_order.retry", "mall_refund_order", refund_order_id, after={"status": result.get("status")})
+    return ok(result)
+
+
+@router.get("/refund-requests/{request_id}")
+async def admin_refund_detail(request_id: str, account: Account = Depends(require_permission("mall:after-sale.manage"))):
+    return ok(await after_sale.get_request_detail(request_id, admin=True))
+
+
+@router.get("/refund-requests/{request_id}/logs")
+async def admin_refund_logs(request_id: str, account: Account = Depends(require_permission("mall:after-sale.manage"))):
+    return ok({"items": await after_sale.list_logs(request_id)})
+
+
+@router.post("/refund-requests/{request_id}/reject-receipt")
+async def admin_reject_refund_receipt(request_id: str, payload: dict[str, Any], account: Account = Depends(require_permission("mall:after-sale.manage"))):
+    result = await after_sale.reject_receipt(request_id, str(payload.get("note") or ""), account.id, account.primary_role)
+    await audit(account.id, account.primary_role, "mall.refund.reject_receipt", "mall_refund_request", request_id, after={"status": result["status"]})
+    return ok(result)
+
+
+# ============================================================================
+# 阶段 5 管理端：电子面单与云打印
+# ============================================================================
+
+
+@router.get("/face-sheet/senders")
+async def admin_face_sheet_senders(account: Account = Depends(require_permission("mall:print.manage"))):
+    return ok({"items": await printing.list_senders()})
+
+
+@router.post("/face-sheet/senders")
+async def admin_create_sender(payload: dict[str, Any], account: Account = Depends(require_permission("mall:print.manage"))):
+    result = await printing.save_sender(payload)
+    await audit(account.id, account.primary_role, "mall.face_sheet.sender.create", "mall_face_sheet_sender", result["id"], after=result)
+    return ok(result)
+
+
+@router.patch("/face-sheet/senders/{sender_id}")
+async def admin_update_sender(sender_id: str, payload: dict[str, Any], account: Account = Depends(require_permission("mall:print.manage"))):
+    result = await printing.save_sender(payload, sender_id)
+    await audit(account.id, account.primary_role, "mall.face_sheet.sender.update", "mall_face_sheet_sender", sender_id, after=result)
+    return ok(result)
+
+
+@router.delete("/face-sheet/senders/{sender_id}")
+async def admin_delete_sender(sender_id: str, account: Account = Depends(require_permission("mall:print.manage"))):
+    result = await printing.delete_sender(sender_id)
+    await audit(account.id, account.primary_role, "mall.face_sheet.sender.delete", "mall_face_sheet_sender", sender_id, after=result)
+    return ok(result)
+
+
+@router.get("/face-sheet/templates")
+async def admin_face_sheet_templates(account: Account = Depends(require_permission("mall:print.manage"))):
+    return ok({"items": await printing.list_templates()})
+
+
+@router.post("/face-sheet/templates")
+async def admin_create_template(payload: dict[str, Any], account: Account = Depends(require_permission("mall:print.manage"))):
+    result = await printing.save_template(payload)
+    await audit(account.id, account.primary_role, "mall.face_sheet.template.create", "mall_face_sheet_template", result["id"], after=result)
+    return ok(result)
+
+
+@router.patch("/face-sheet/templates/{template_id}")
+async def admin_update_template(template_id: str, payload: dict[str, Any], account: Account = Depends(require_permission("mall:print.manage"))):
+    result = await printing.save_template(payload, template_id)
+    await audit(account.id, account.primary_role, "mall.face_sheet.template.update", "mall_face_sheet_template", template_id, after=result)
+    return ok(result)
+
+
+@router.delete("/face-sheet/templates/{template_id}")
+async def admin_delete_template(template_id: str, account: Account = Depends(require_permission("mall:print.manage"))):
+    result = await printing.delete_template(template_id)
+    await audit(account.id, account.primary_role, "mall.face_sheet.template.delete", "mall_face_sheet_template", template_id, after=result)
+    return ok(result)
+
+
+@router.post("/face-sheet/generate")
+async def admin_generate_face_sheet(payload: dict[str, Any], account: Account = Depends(require_permission("mall:print.manage"))):
+    result = await printing.generate_face_sheet(str(payload.get("order_id") or ""), sender_id=str(payload.get("sender_id") or ""), request_id=str(payload.get("request_id") or ""), operator_id=account.id)
+    await audit(account.id, account.primary_role, "mall.face_sheet.generate", "mall_order", str(payload.get("order_id") or ""), after={"mock": result.get("mock"), "provider": result.get("provider")})
+    return ok(result)
+
+
+@router.get("/printers")
+async def admin_printers(account: Account = Depends(require_permission("mall:print.manage"))):
+    return ok({"items": await printing.list_printers()})
+
+
+@router.post("/printers")
+async def admin_create_printer(payload: dict[str, Any], account: Account = Depends(require_permission("mall:print.manage"))):
+    result = await printing.save_printer(payload)
+    await audit(account.id, account.primary_role, "mall.printer.create", "mall_printer", result["id"], after=result)
+    return ok(result)
+
+
+@router.patch("/printers/{printer_id}")
+async def admin_update_printer(printer_id: str, payload: dict[str, Any], account: Account = Depends(require_permission("mall:print.manage"))):
+    result = await printing.save_printer(payload, printer_id)
+    await audit(account.id, account.primary_role, "mall.printer.update", "mall_printer", printer_id, after=result)
+    return ok(result)
+
+
+@router.delete("/printers/{printer_id}")
+async def admin_delete_printer(printer_id: str, account: Account = Depends(require_permission("mall:print.manage"))):
+    result = await printing.delete_printer(printer_id)
+    await audit(account.id, account.primary_role, "mall.printer.delete", "mall_printer", printer_id, after=result)
+    return ok(result)
+
+
+@router.post("/printers/{printer_id}/print")
+async def admin_print_order(printer_id: str, payload: dict[str, Any], account: Account = Depends(require_permission("mall:print.manage"))):
+    result = await printing.print_order(printer_id, str(payload.get("order_id") or ""), request_id=str(payload.get("request_id") or ""), operator_id=account.id)
+    await audit(account.id, account.primary_role, "mall.print.order", "mall_order", str(payload.get("order_id") or ""), after={"printer_id": printer_id, "idempotent": result.get("idempotent", False)})
+    return ok(result)
+
+
+@router.post("/printers/{printer_id}/batch-print")
+async def admin_batch_print(printer_id: str, payload: dict[str, Any], account: Account = Depends(require_permission("mall:print.manage"))):
+    order_ids = [str(x) for x in (payload.get("order_ids") or []) if str(x).strip()]
+    result = await printing.batch_print(printer_id, order_ids, request_id=str(payload.get("request_id") or ""), operator_id=account.id)
+    await audit(account.id, account.primary_role, "mall.print.batch", "mall_printer", printer_id, after={"total": result["total"], "failed": result["failed"]})
+    return ok(result)
+
+
+@router.post("/printers/{printer_id}/test")
+async def admin_test_printer(printer_id: str, payload: dict[str, Any] | None = None, account: Account = Depends(require_permission("mall:print.manage"))):
+    result = await printing.test_print(printer_id, str((payload or {}).get("content") or ""), account.id)
+    await audit(account.id, account.primary_role, "mall.printer.test", "mall_printer", printer_id, after={"status": result["log"]["status"]})
+    return ok(result)
+
+
+@router.get("/print-logs")
+async def admin_print_logs(order_id: str = "", printer_id: str = "", status: str = "", page: int = 1, page_size: int = 20, account: Account = Depends(require_permission("mall:print.manage"))):
+    return ok(await printing.list_print_logs(order_id=order_id, printer_id=printer_id, status=status, page=page, page_size=page_size))
+
+
+# ============================================================================
+# 阶段 6 管理端：配置体系、短信、存储、微信/消息、统计/任务/日志/导出
+# ============================================================================
+
+
+@router.get("/settings/groups")
+async def admin_setting_groups(account: Account = Depends(require_permission("mall:settings.manage"))):
+    return ok({"items": [{"key": g.key, "label": g.label, "description": g.description, "fields": len(g.fields)} for g in mall_settings.CONFIG_GROUPS.values()]})
+
+
+@router.get("/settings/{group}")
+async def admin_get_settings(group: str, account: Account = Depends(require_permission("mall:settings.manage"))):
+    return ok(await mall_settings.get_group_settings(group))
+
+
+@router.put("/settings/{group}")
+async def admin_save_settings(group: str, payload: dict[str, Any], account: Account = Depends(require_permission("mall:settings.manage"))):
+    values = payload.get("values") if isinstance(payload.get("values"), dict) else {k: v for k, v in payload.items() if k != "values"}
+    result = await mall_settings.save_group_settings(group, values, actor_id=account.id, actor_role=account.primary_role)
+    return ok(result)
+
+
+@router.get("/sms/config")
+async def admin_sms_config(account: Account = Depends(require_permission("mall:sms.manage"))):
+    return ok(await sms.admin_config())
+
+
+@router.put("/sms/config")
+async def admin_save_sms_config(payload: dict[str, Any], account: Account = Depends(require_permission("mall:sms.manage"))):
+    values = payload.get("values") if isinstance(payload.get("values"), dict) else {k: v for k, v in payload.items() if k != "values"}
+    # 兼容直接传 sms.* 完整键或短键
+    normalized = {k if k.startswith("sms.") else f"sms.{k}": v for k, v in values.items()}
+    return ok(await mall_settings.save_group_settings("sms", normalized, actor_id=account.id, actor_role=account.primary_role))
+
+
+@router.post("/sms/test-send")
+async def admin_sms_test_send(payload: dict[str, Any], account: Account = Depends(require_permission("mall:sms.manage"))):
+    mobile = str(payload.get("mobile") or "").strip()
+    result = await sms.test_send(account.id, mobile)
+    await audit(account.id, account.primary_role, "mall.sms.test_send", "mall_sms_log", result.get("log_id", ""), after={"provider": result.get("provider")})
+    return ok(result)
+
+
+@router.get("/sms/logs")
+async def admin_sms_logs(mobile: str = "", status: str = "", scene: str = "", page: int = 1, page_size: int = 20, account: Account = Depends(require_permission("mall:sms.manage"))):
+    return ok(await sms.list_logs(mobile=mobile, status=status, scene=scene, page=page, page_size=page_size))
+
+
+@router.get("/storage/config")
+async def admin_storage_config(account: Account = Depends(require_permission("mall:storage.manage"))):
+    return ok(await mall_settings.get_group_settings("storage"))
+
+
+@router.put("/storage/config")
+async def admin_save_storage_config(payload: dict[str, Any], account: Account = Depends(require_permission("mall:storage.manage"))):
+    values = payload.get("values") if isinstance(payload.get("values"), dict) else {k: v for k, v in payload.items() if k != "values"}
+    normalized = {k if k.startswith("storage.") else f"storage.{k}": v for k, v in values.items()}
+    return ok(await mall_settings.save_group_settings("storage", normalized, actor_id=account.id, actor_role=account.primary_role))
+
+
+@router.get("/wechat/status")
+async def admin_wechat_status(account: Account = Depends(require_permission("mall:settings.manage"))):
+    return ok(await wechat.status())
+
+
+@router.get("/wechat/config")
+async def admin_wechat_config(account: Account = Depends(require_permission("mall:settings.manage"))):
+    return ok(await mall_settings.get_group_settings("wechat"))
+
+
+@router.put("/wechat/config")
+async def admin_save_wechat_config(payload: dict[str, Any], account: Account = Depends(require_permission("mall:settings.manage"))):
+    values = payload.get("values") if isinstance(payload.get("values"), dict) else {k: v for k, v in payload.items() if k != "values"}
+    return ok(await mall_settings.save_group_settings("wechat", values, actor_id=account.id, actor_role=account.primary_role))
+
+
+@router.get("/message-templates")
+async def admin_message_templates(account: Account = Depends(require_permission("mall:settings.manage"))):
+    return ok({"items": await messaging.list_templates()})
+
+
+@router.post("/message-templates")
+async def admin_save_message_template(payload: dict[str, Any], account: Account = Depends(require_permission("mall:settings.manage"))):
+    result = await messaging.save_template(payload)
+    await audit(account.id, account.primary_role, "mall.message_template.save", "mall_message_template", result["id"], after={"scene": result["scene"], "channels": result["channels"]})
+    return ok(result)
+
+
+@router.patch("/message-templates/{template_id}")
+async def admin_update_message_template(template_id: str, payload: dict[str, Any], account: Account = Depends(require_permission("mall:settings.manage"))):
+    result = await messaging.save_template(payload, template_id)
+    await audit(account.id, account.primary_role, "mall.message_template.update", "mall_message_template", template_id, after={"scene": result["scene"], "channels": result["channels"]})
+    return ok(result)
+
+
+@router.delete("/message-templates/{template_id}")
+async def admin_delete_message_template(template_id: str, account: Account = Depends(require_permission("mall:settings.manage"))):
+    result = await messaging.delete_template(template_id)
+    await audit(account.id, account.primary_role, "mall.message_template.delete", "mall_message_template", template_id, after=result)
+    return ok(result)
+
+
+@router.get("/notify-logs")
+async def admin_notify_logs(scene: str = "", channel: str = "", status: str = "", account_id: str = "", page: int = 1, page_size: int = 20, account: Account = Depends(require_permission("mall:settings.manage"))):
+    return ok(await messaging.list_logs(scene=scene, channel=channel, status=status, account_id=account_id, page=page, page_size=page_size))
+
+
+@router.post("/notify-logs/test")
+async def admin_notify_test(payload: dict[str, Any], account: Account = Depends(require_permission("mall:settings.manage"))):
+    import uuid as _uuid
+
+    scene = str(payload.get("scene") or "order_shipped")
+    target_account = str(payload.get("account_id") or account.id)
+    channels = payload.get("channels") if isinstance(payload.get("channels"), list) else None
+    results = await messaging.send_scene_message(
+        scene, target_account, payload.get("params") if isinstance(payload.get("params"), dict) else {},
+        idempotency_key=f"admin-notify-test:{_uuid.uuid4().hex}", channels=channels,
+    )
+    await audit(account.id, account.primary_role, "mall.notify.test", "mall_notify_log", target_account, after={"scene": scene, "channels": channels})
+    return ok({"items": results})
+
+
+@router.get("/stats/overview")
+async def admin_stats_overview(days: int = 30, account: Account = Depends(require_permission("mall:stats.read"))):
+    return ok(await statistics.overview(days))
+
+
+@router.get("/logs")
+async def admin_mall_logs(action: str = "", actor_id: str = "", page: int = 1, page_size: int = 20, account: Account = Depends(require_permission("mall:settings.manage"))):
+    return ok(await ops.list_mall_logs(action=action, actor_id=actor_id, page=page, page_size=page_size))
+
+
+@router.get("/logs/export")
+async def admin_export_mall_logs(action: str = "", account: Account = Depends(require_permission("mall:settings.manage"))):
+    text = await ops.export_mall_logs(action=action)
+    await audit(account.id, account.primary_role, "mall.logs.export", "audit_log", "", after={"action": action})
+    return PlainTextResponse(text, media_type="text/csv; charset=utf-8", headers={"Content-Disposition": "attachment; filename=mall-audit-logs.csv"})
+
+
+@router.get("/cron/jobs")
+async def admin_cron_jobs(account: Account = Depends(require_permission("mall:cron.manage"))):
+    return ok(await ops.list_jobs())
+
+
+@router.put("/cron/jobs/{key}")
+async def admin_save_cron_job(key: str, payload: dict[str, Any], account: Account = Depends(require_permission("mall:cron.manage"))):
+    result = await ops.save_job(key, payload)
+    await audit(account.id, account.primary_role, "mall.cron.save", "mall_cron_job", key, after={"enabled": result["enabled"], "cron": result["cron"]})
+    return ok(result)
+
+
+@router.post("/cron/jobs/{key}/run")
+async def admin_run_cron_job(key: str, account: Account = Depends(require_permission("mall:cron.manage"))):
+    result = await ops.run_job(key, account.id, account.primary_role)
+    await audit(account.id, account.primary_role, "mall.cron.run", "mall_cron_job", key, after={"duration_ms": result.get("duration_ms")})
+    return ok(result)
+
+
+@router.post("/cache/clear")
+async def admin_clear_cache(payload: dict[str, Any], account: Account = Depends(require_permission("mall:cron.manage"))):
+    result = await ops.clear_cache(str(payload.get("namespace") or ""))
+    await audit(account.id, account.primary_role, "mall.cache.clear", "cache", result["namespace"], after={"deleted": result["deleted"], "truncated": result["truncated"]})
+    return ok(result)
+
+
+@router.get("/exports/orders")
+async def admin_export_orders_alias(status: str = "", order_type: str = "", keyword: str = "", account: Account = Depends(require_permission("mall:order.manage"))):
+    text = await ops.export_orders({"status": status, "order_type": order_type, "keyword": keyword})
+    await audit(account.id, account.primary_role, "mall.order.export", "mall_order", "", after={"status": status, "order_type": order_type})
+    return PlainTextResponse(text, media_type="text/csv; charset=utf-8", headers={"Content-Disposition": "attachment; filename=mall-orders.csv"})
+
+
+@router.get("/exports/members")
+async def admin_export_members(keyword: str = "", account: Account = Depends(require_permission("mall:member.manage"))):
+    text = await ops.export_members(keyword)
+    await audit(account.id, account.primary_role, "mall.member.export", "account", "", after={"keyword": keyword})
+    return PlainTextResponse(text, media_type="text/csv; charset=utf-8", headers={"Content-Disposition": "attachment; filename=mall-members.csv"})
+
+
+@router.get("/exports/products")
+async def admin_export_products(account: Account = Depends(require_permission("mall:product.manage"))):
+    text = await ops.export_products()
+    await audit(account.id, account.primary_role, "mall.product.export", "product", "", after={})
+    return PlainTextResponse(text, media_type="text/csv; charset=utf-8", headers={"Content-Disposition": "attachment; filename=mall-products.csv"})

@@ -106,6 +106,8 @@ class Product(Base, TimestampMixin):
     favorite_count: Mapped[int] = mapped_column(default=0)
     status: Mapped[str] = mapped_column(String(16), default="on")
     delivery_type: Mapped[str] = mapped_column(String(16), default="virtual")
+    #: 运费模板（阶段 5）；为空按包邮处理，兼容历史商品
+    freight_template_id: Mapped[str] = mapped_column(String(64), default="", index=True)
     vendor: Mapped[str] = mapped_column(String(64), default="")
     description: Mapped[str] = mapped_column(Text, default="")
     detail: Mapped[str] = mapped_column(Text, default="")
@@ -148,6 +150,24 @@ class Order(Base, TimestampMixin):
     refunded_amount: Mapped[Decimal] = mapped_column(DECIMAL(12, 2), default=Decimal("0.00"))
     activity_id: Mapped[str] = mapped_column(String(64), default="")
     address_id: Mapped[str] = mapped_column(String(64), default="")
+    # ---- 阶段 5 履约投影：订单 status 仍是唯一状态机 ----
+    #: normal / seckill / team / bargain
+    order_type: Mapped[str] = mapped_column(String(16), default="normal", index=True)
+    #: h5 / mini / app / pc / admin
+    order_source: Mapped[str] = mapped_column(String(16), default="h5")
+    #: none / shipped / delivered
+    shipping_status: Mapped[str] = mapped_column(String(16), default="none")
+    #: none / partial / full
+    refund_status: Mapped[str] = mapped_column(String(16), default="none")
+    #: express / selffetch / virtual
+    delivery_type: Mapped[str] = mapped_column(String(16), default="express")
+    selffetch_shop_id: Mapped[str] = mapped_column(String(64), default="")
+    verification_code: Mapped[str] = mapped_column(String(32), default="")
+    #: none / pending / verified
+    verification_status: Mapped[str] = mapped_column(String(16), default="none")
+    shipping_fee: Mapped[Decimal] = mapped_column(DECIMAL(12, 2), default=Decimal("0.00"))
+    admin_remark: Mapped[str] = mapped_column(String(255), default="")
+    deleted_at: Mapped[datetime | None] = mapped_column(DATETIME(fsp=3), default=None)
 
 class OrderItem(Base, TimestampMixin):
     """订单明细：标题 / 规格 / 图片 / 单价一律快照，商品改价后历史订单不可变。"""

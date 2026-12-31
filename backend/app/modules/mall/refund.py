@@ -14,13 +14,14 @@
 
 from __future__ import annotations
 
+from datetime import timedelta
 from typing import Any
 
-from sqlalchemy import func, select
+from sqlalchemy import func, select, update
 
-from app.bootstrap.models import Order, OrderItem, Payment
+from app.bootstrap.models import Order, OrderItem, Payment, Product
 from app.modules.mall import states, wallet
-from app.modules.mall.models import MallRefundRequest
+from app.modules.mall.models import MallRefundOrder, MallRefundRequest, MallUserCoupon, ProductSku
 from app.modules.mall.money import money
 from app.shared.db import SessionLocal, gen_id, utcnow
 from app.shared.errors import DomainError
@@ -81,12 +82,15 @@ REFUND_TYPES = {"refund_only", "return_refund"}
 # 售后单子状态机
 TRANSITIONS: dict[str, set[str]] = {
     "applied": {"approved", "rejected", "cancelled"},
-    "approved": {"received", "refunded", "rejected"},
+    "approved": {"received", "refunded", "rejected", "receipt_rejected"},
     "received": {"refunded"},
     "rejected": set(),
     "cancelled": set(),
+    "receipt_rejected": set(),
     "refunded": set(),
 }
+#: 可再次申请的原始终态
+REAPPLY_STATUSES = {"rejected", "cancelled", "receipt_rejected"}
 
 
 def _assert(target: str, current: str) -> None:
@@ -120,6 +124,14 @@ async def create_request(account_id: str, order_id: str, payload: dict[str, Any]
             item = await db.get(OrderItem, order_item_id) if order_item_id else None
             if not item or item.order_id != order.id:
                 raise DomainError("VALIDATION_ERROR", "订单明细不存在", 404)
+            active = await db.scalar(
+                select(MallRefundRequest.id).where(
+                    MallRefundRequest.order_item_id == item.id,
+                    MallRefundRequest.status.in_(["applied", "approved", "received"]),
+                )
+            )
+            if active:
+                raise DomainError("MALL_REFUND_ACTIVE_EXISTS", "该商品已有进行中的售后申请", 409)
             refunded_so_far = money(
                 await db.scalar(
                     select(func.coalesce(func.sum(MallRefundRequest.amount), 0)).where(
@@ -131,6 +143,14 @@ async def create_request(account_id: str, order_id: str, payload: dict[str, Any]
             )
             if money(refunded_so_far + amount) > money(item.subtotal):
                 raise DomainError("MALL_REFUND_AMOUNT_EXCEEDED", "退款金额超过该商品可退余额", 409)
+            quantity = int(payload.get("quantity") or item.quantity or 1)
+            if quantity < 1 or quantity > int(item.quantity or 1):
+                raise DomainError("VALIDATION_ERROR", "退货数量超出订单明细数量", 422)
+            evidence = payload.get("evidence_images")
+            if evidence is not None:
+                if not isinstance(evidence, list) or len(evidence) > 9:
+                    raise DomainError("VALIDATION_ERROR", "凭证图片最多 9 张且需为数组", 422)
+                evidence = [str(url)[:1024] for url in evidence if str(url).strip()]
             request = MallRefundRequest(
                 id=gen_id("refd"),
                 refund_no=_gen_refund_no(),
@@ -141,9 +161,17 @@ async def create_request(account_id: str, order_id: str, payload: dict[str, Any]
                 amount=amount,
                 reason=reason[:255],
                 status="applied",
-                logistics_no=str(payload.get("logistics_no") or "")[:64] if rtype == "return_refund" else "",
+                quantity=quantity,
+                evidence_images=evidence,
+                logistics_no=str(payload.get("logistics_no") or payload.get("return_tracking_no") or "")[:64] if rtype == "return_refund" else "",
+                return_company_code=str(payload.get("return_company_code") or payload.get("company_code") or "").upper()[:32] if rtype == "return_refund" else "",
+                return_tracking_no=str(payload.get("return_tracking_no") or payload.get("logistics_no") or "")[:64] if rtype == "return_refund" else "",
             )
             db.add(request)
+            await db.flush()
+            from app.modules.mall import after_sale
+
+            after_sale.add_after_sale_log(db, request.id, "applied", note=reason, operator_id=account_id, operator_role="user", detail={"type": rtype, "amount": float(amount), "quantity": quantity})
             await db.flush()
             result = model_dict(request)
     # W3-6 退款自动化：满足规则的小额仅退款自动审批（不阻塞主链路，失败仅记录）
@@ -174,6 +202,9 @@ async def cancel_request(account_id: str, request_id: str) -> dict[str, Any]:
                 raise DomainError("MALL_REFUND_NOT_FOUND", "售后单不存在", 404)
             _assert("cancelled", request.status)
             request.status = "cancelled"
+            from app.modules.mall import after_sale
+
+            after_sale.add_after_sale_log(db, request.id, "cancelled", note="用户取消售后申请", operator_id=account_id, operator_role="user")
             await db.flush()
             return model_dict(request)
 
@@ -215,82 +246,219 @@ async def _transition(db, request_id: str, target: str) -> MallRefundRequest:
     return request
 
 
-async def review_request(request_id: str, action: str, note: str = "") -> dict[str, Any]:
-    """管理端审核：approve（仅退款可直接执行退款）/ reject。"""
+async def review_request(request_id: str, action: str, note: str = "", *, actor_id: str = "admin", actor_role: str = "admin") -> dict[str, Any]:
+    """管理端审核：approve（仅退款直接执行退款，失败保留 approved 待重试）/ reject。"""
     if action not in {"approve", "reject"}:
         raise DomainError("VALIDATION_ERROR", "action 只能是 approve / reject", 422)
+    from app.modules.mall import after_sale
+
     async with SessionLocal() as db:
         async with db.begin():
             request = await _transition(db, request_id, "approved" if action == "approve" else "rejected")
             request.operator_note = note[:255]
             if action == "approve":
                 request.approved_at = utcnow()
+                after_sale.add_after_sale_log(db, request.id, "approved", note=note, operator_id=actor_id, operator_role=actor_role)
                 if request.type == "refund_only":
-                    await _execute_refund(db, request)
+                    await _attempt_refund(db, request, actor_id=actor_id, actor_role=actor_role)
+            else:
+                after_sale.add_after_sale_log(db, request.id, "rejected", note=note, operator_id=actor_id, operator_role=actor_role)
             await db.flush()
             return model_dict(request)
 
 
-async def confirm_receipt(request_id: str, note: str = "") -> dict[str, Any]:
-    """退货退款：确认收到退货后执行退款。"""
+async def confirm_receipt(request_id: str, note: str = "", *, actor_id: str = "admin", actor_role: str = "admin") -> dict[str, Any]:
+    """退货退款：确认收到退货后执行退款（失败保留 received 并记录失败流水，可重试）。"""
+    from app.modules.mall import after_sale
+
     async with SessionLocal() as db:
         async with db.begin():
             request = await _transition(db, request_id, "received")
             request.operator_note = note[:255] or request.operator_note
-            await _execute_refund(db, request)
+            after_sale.add_after_sale_log(db, request.id, "received", note=note, operator_id=actor_id, operator_role=actor_role)
+            await _attempt_refund(db, request, actor_id=actor_id, actor_role=actor_role)
             await db.flush()
             return model_dict(request)
 
 
-async def _execute_refund(db, request: MallRefundRequest) -> None:
+async def _channel_refund(order: Order, payment: Payment | None, amount: Any, refund_no: str) -> dict[str, Any]:
+    """渠道退款适配：余额已由钱包退回；其余渠道走沙箱，真实渠道可在本函数接入。
+
+    抛异常表示渠道退款失败，调用方记录 failed 流水后可重试，不会重复入账。
+    """
+    return {"success": True, "channel_refund_no": f"SANDBOX-{refund_no}", "amount": str(money(amount)), "order_no": order.order_no}
+
+
+async def _restore_returned_stock(db, order: Order, request: MallRefundRequest) -> None:
+    """退货入库回补库存（仅 return_refund 收货后执行）：按明细/数量，来源活动订单不重复回补普通库存。"""
+    from app.modules.mall import catalog
+
+    if order.source in {"seckill", "team"}:
+        return
+    item = await db.get(OrderItem, request.order_item_id) if request.order_item_id else None
+    if not item:
+        return
+    qty = max(1, min(int(request.quantity or item.quantity or 1), int(item.quantity or 1)))
+    if item.sku_id:
+        await db.execute(
+            update(ProductSku).where(ProductSku.id == item.sku_id).values(stock=ProductSku.stock + qty, sold=ProductSku.sold - qty)
+        )
+    else:
+        await db.execute(
+            update(Product).where(Product.id == item.product_id).values(stock=Product.stock + qty, sales=Product.sales - qty)
+        )
+    await catalog.sync_product_aggregate(db, item.product_id)
+
+
+async def _refresh_refund_projection(db, order: Order, request: MallRefundRequest) -> None:
+    """维护订单退款投影；全部明细退完后订单置 refunded 并回补已用券/已抵扣积分。"""
+    from app.modules.mall import points as points_engine
+
+    items = (await db.execute(select(OrderItem).where(OrderItem.order_id == order.id))).scalars().all()
+    fully_refunded = bool(items)
+    for item in items:
+        refunded = money(
+            await db.scalar(
+                select(func.coalesce(func.sum(MallRefundRequest.amount), 0)).where(
+                    MallRefundRequest.order_item_id == item.id,
+                    MallRefundRequest.status == "refunded",
+                )
+            )
+        )
+        if refunded < money(item.subtotal):
+            fully_refunded = False
+            break
+    if fully_refunded:
+        order.refund_status = "full"
+        if states.can_transition(order.status, states.ORDER_REFUNDED):
+            order.status = states.ORDER_REFUNDED
+            if order.user_coupon_id:
+                original = await db.get(MallUserCoupon, order.user_coupon_id)
+                now = utcnow()
+                if original and (original.expire_at is None or original.expire_at > now):
+                    result = await db.execute(
+                        update(MallUserCoupon)
+                        .where(MallUserCoupon.id == order.user_coupon_id, MallUserCoupon.status == "used")
+                        .values(status="unused", order_id="", used_at=None)
+                    )
+                    if result.rowcount:
+                        from app.modules.mall import after_sale as _after_sale
+
+                        _after_sale.add_after_sale_log(db, request.id, "coupon_restored", note="整单退完后回补优惠券", detail={"user_coupon_id": order.user_coupon_id})
+            if int(order.points_used or 0) > 0:
+                try:
+                    await points_engine.grant(
+                        order.account_id, int(order.points_used), reason="aftersale_restore", ref_id=f"aftersale_restore:{order.id}"
+                    )
+                except Exception:  # noqa: BLE001 - 积分回补失败不影响退款主链路，幂等键可重放
+                    import logging
+
+                    logging.getLogger("mall.refund").warning("points restore failed order=%s", order.id)
+    elif money(order.refunded_amount or 0) > 0:
+        order.refund_status = "partial"
+
+
+async def _attempt_refund(db, request: MallRefundRequest, *, existing: MallRefundOrder | None = None, actor_id: str = "admin", actor_role: str = "admin") -> MallRefundOrder | None:
+    """执行/重试一次退款：先建/复用退款流水，渠道失败只标记 failed 不抛错，成功才推进售后与订单金额。
+
+    幂等：退款流水 request_id 幂等键唯一 + 钱包 ref_id 幂等 + 售后单状态已 refunded 时直接返回。
+    """
+    from app.modules.mall import after_sale, distribution, fulfillment
+
     order = await db.get(Order, request.order_id)
     if not order:
         raise DomainError("MALL_ORDER_NOT_FOUND", "订单不存在", 404)
+    refund_order = existing or await db.scalar(select(MallRefundOrder).where(MallRefundOrder.request_id == request.id))
+    if request.status == "refunded":
+        if refund_order and refund_order.status != "success":
+            refund_order.status = "success"
+        return refund_order
+    if request.status not in {"approved", "received"}:
+        raise DomainError("MALL_REFUND_INVALID_TRANSITION", f"售后单状态 {request.status} 不可退款", 409)
+    amount = money(request.amount)
+    payment = None
+    if refund_order and refund_order.payment_id:
+        payment = await db.get(Payment, refund_order.payment_id)
+    if payment is None:
+        payment = await db.scalar(
+            select(Payment).where(Payment.order_id == order.id, Payment.status == "success", Payment.channel != "refund").order_by(Payment.paid_at.desc()).limit(1)
+        )
+    if refund_order is None:
+        refund_order = MallRefundOrder(
+            refund_no=_gen_refund_no(), request_id=request.id, order_id=order.id,
+            payment_id=payment.id if payment else "", account_id=order.account_id, amount=amount,
+            channel=order.pay_method or (payment.method if payment else "") or "mock",
+            status="processing", idempotency_key=f"refund:{request.id}",
+        )
+        db.add(refund_order)
+        await db.flush()
+    refund_order.attempts = int(refund_order.attempts or 0) + 1
+    refund_order.status = "processing"
+    refund_order.failure_reason = ""
+    try:
+        if order.pay_method == "balance" and amount > 0:
+            await wallet.apply_balance_change(
+                db, order.account_id, amount, reason="refund", ref_id=f"refund:{request.id}",
+            )
+        channel_result = await _channel_refund(order, payment, amount, refund_order.refund_no)
+        if not channel_result.get("success", True):
+            raise RuntimeError(str(channel_result.get("message") or "渠道退款失败"))
+    except Exception as exc:  # noqa: BLE001 - 渠道失败保留售后状态并记录流水等待重试
+        refund_order.status = "failed"
+        refund_order.failure_reason = str(exc)[:255] or "渠道退款失败"
+        refund_order.next_retry_at = utcnow() + timedelta(minutes=5)
+        after_sale.add_after_sale_log(db, request.id, "refund_failed", note=refund_order.failure_reason, operator_id=actor_id, operator_role=actor_role, detail={"refund_order_id": refund_order.id})
+        await db.flush()
+        return refund_order
+    was_received = request.status == "received"
+    refund_order.status = "success"
+    refund_order.channel_refund_no = str(channel_result.get("channel_refund_no") or "")[:128]
+    refund_order.next_retry_at = None
+    refund_order.raw_payload = {"order_no": order.order_no, "amount": str(amount)}
     request.status = "refunded"
     request.refunded_at = utcnow()
-    amount = money(request.amount)
     order.refunded_amount = money(money(order.refunded_amount or 0) + amount)
-
-    payment = await db.scalar(
-        select(Payment).where(Payment.order_id == order.id, Payment.status == "success").order_by(Payment.paid_at.desc()).limit(1)
-    )
-    if order.pay_method == "balance" and payment:
-        await wallet.apply_balance_change(
-            db,
-            order.account_id,
-            amount,
-            reason="refund",
-            ref_id=f"refund:{request.id}",
-        )
-        # 原路退回：原支付流水标记 refunded，另记一条退款流水留痕
+    if payment:
         payment.status = "refunded"
         payment.refunded_at = utcnow()
-    db.add(
-        Payment(
-            id=gen_id("pay"),
-            payment_no=f"RF{request.refund_no}",
-            order_id=order.id,
-            order_no=order.order_no,
-            account_id=order.account_id,
-            amount=amount,
-            method=order.pay_method or "mock",
-            channel="refund",
-            status="refunded",
-            idempotency_key=f"refund:{request.id}",
-            paid_at=utcnow(),
-            refunded_at=utcnow(),
-            raw_payload={"partial_of": payment.id if payment else "", "refund_no": request.refund_no},
+    legacy = await db.scalar(select(Payment.id).where(Payment.idempotency_key == f"refund:{request.id}"))
+    if legacy is None:
+        db.add(
+            Payment(
+                id=gen_id("pay"), payment_no=f"RF{request.refund_no}", order_id=order.id,
+                order_no=order.order_no, account_id=order.account_id, amount=amount,
+                method=order.pay_method or "mock", channel="refund", status="refunded",
+                idempotency_key=f"refund:{request.id}", paid_at=utcnow(), refunded_at=utcnow(),
+                raw_payload={"partial_of": payment.id if payment else "", "refund_no": request.refund_no},
+            )
         )
+    if request.type == "return_refund" and was_received:
+        await _restore_returned_stock(db, order, request)
+    await distribution.on_order_refunded(db, order, request)
+    await _refresh_refund_projection(db, order, request)
+    fulfillment.add_order_log(
+        db, order.id, "refunded", f"售后退款成功：{amount}", actor_id=actor_id, actor_role=actor_role,
+        detail={"request_id": request.id, "refund_no": refund_order.refund_no, "amount": float(amount)},
     )
+    after_sale.add_after_sale_log(db, request.id, "refunded", note=f"退款成功 {amount}", operator_id=actor_id, operator_role=actor_role, detail={"refund_order_id": refund_order.id, "amount": float(amount)})
     await db.flush()
+    return refund_order
+
+
+async def _execute_refund(db, request: MallRefundRequest) -> None:
+    """兼容团队失败自动退款等既有调用：执行退款（失败只记录流水，不抛错）。"""
+    await _attempt_refund(db, request, actor_id="system", actor_role="system")
 
 
 __all__ = [
     "REFUND_TYPES",
-    "create_request",
+    "REAPPLY_STATUSES",
+    "TRANSITIONS",
+    "_attempt_refund",
     "cancel_request",
-    "my_requests",
-    "list_requests_admin",
-    "review_request",
     "confirm_receipt",
+    "create_request",
+    "list_requests_admin",
+    "my_requests",
+    "review_request",
 ]

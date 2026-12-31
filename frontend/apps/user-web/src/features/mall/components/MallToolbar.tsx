@@ -27,7 +27,9 @@ export function MallToolbar({
 
   function submit(event: FormEvent) {
     event.preventDefault();
-    onSearch?.(text.trim());
+    const keyword = text.trim();
+    if (onSearch) onSearch(keyword);
+    else navigate(`/mall${keyword ? `?q=${encodeURIComponent(keyword)}` : ""}`);
   }
 
   return (
@@ -40,8 +42,16 @@ export function MallToolbar({
       <div className="app-actions">
         {action}
         <Button variant="secondary" onClick={() => navigate("/mall/coupons")}>领券中心</Button>
+        <Button variant="secondary" onClick={() => navigate("/mall/team")}>拼团</Button>
+        <Button variant="secondary" onClick={() => navigate("/mall/bargain")}>砍价</Button>
+        <Button variant="secondary" onClick={() => navigate("/mall/sign")}>签到</Button>
+        <Button variant="secondary" onClick={() => navigate("/mall/luckdraw")}>抽奖</Button>
+        <Button variant="secondary" onClick={() => navigate("/mall/distribution")}>分销</Button>
+        <Button variant="secondary" onClick={() => navigate("/mall/withdraw")}>提现</Button>
         <Button variant="secondary" onClick={() => navigate("/mall/favorites")}>我的收藏</Button>
         <Button variant="secondary" onClick={() => navigate("/mall/member")}>会员与钱包</Button>
+        <Button variant="secondary" onClick={() => navigate("/mall/refunds")}>退款/售后</Button>
+        <Button variant="secondary" onClick={() => navigate("/mall/selffetch/shops")}>自提门店</Button>
         <Button variant="secondary" onClick={() => navigate("/mall/content")}>发现</Button>
         <Button variant="secondary" onClick={() => navigate("/mall/orders")}>我的订单</Button>
         <Button variant="secondary" onClick={() => navigate("/mall/cart")}>

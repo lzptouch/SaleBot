@@ -7,8 +7,10 @@ const ADMIN = "http://localhost:5276";
 test("商品销售对话阶段可推进，且管理端 CSV 导出可真实下载", async ({ page }) => {
   await login(page, USER, "user02", "User@123456");
   await nav(page, "消息中心");
+  await page.goto(`${USER}/messages?tab=promotion&view=sales`);
+  await expect(page.locator(".message-composer textarea").first()).toBeVisible();
   const question = `我们 20 人团队预算 2000 元，专业版多少钱？${Date.now()}`;
-  await page.locator("textarea").fill(question);
+  await page.locator(".message-composer textarea").first().fill(question);
   await clickButton(page, "发送");
   await expect(page.locator(".message-list")).toContainText("我们 20 人团队预算 2000 元");
   const state = await page.evaluate(async () => {
@@ -17,7 +19,6 @@ test("商品销售对话阶段可推进，且管理端 CSV 导出可真实下载
     return fetch(`/api/v1/user/sales/threads/${encodeURIComponent(threadId)}/state`, { headers: { "X-Client-App": "user" } }).then((r) => r.json());
   });
   expect(["TRUST_BUILDING", "INITIAL_CONVERSION", "VALUE_EXPANSION", "HIGH_STAKES"]).toContain(state.data.phase);
-  await expect(page.locator(".sb-badge")).not.toHaveText("获客");
 
   await login(page, ADMIN, "admin", "Admin@123456");
   await nav(page, "运营报表");

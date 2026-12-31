@@ -170,6 +170,24 @@ export type MallOrder = {
   discount_amount?: number;
   user_coupon_id?: string;
   items?: MallOrderItem[];
+  order_type?: string;
+  order_source?: string;
+  shipping_status?: string;
+  refund_status?: string;
+  delivery_type?: string;
+  selffetch_shop_id?: string;
+  verification_code?: string;
+  verification_status?: string;
+  shipping_fee?: number;
+  admin_remark?: string;
+  deleted_at?: string | null;
+  refunded_amount?: number;
+  member_discount?: number;
+  coupon_discount?: number;
+  points_discount?: number;
+  logs?: Array<{ id: string; action: string; content: string; actor_role?: string; created_at?: string }>;
+  deliveries?: Array<{ id: string; company_code: string; company_name: string; tracking_no: string; status: string; shipped_at?: string }>;
+  refund_requests?: Array<Record<string, unknown>>;
 };
 
 export type MallBalance = {
@@ -263,6 +281,10 @@ export type CheckoutPreview = {
   total_amount: number;
   discount_amount: number;
   pay_amount: number;
+  shipping_fee?: number;
+  shipping_details?: Array<{ template_id: string; template_name: string; subtotal: number; fee: number; reason: string }>;
+  delivery_type?: string;
+  selffetch_shop_id?: string;
   coupon?: { user_coupon_id: string; coupon_id: string; title: string; type: string } | null;
   coupons: MallUserCoupon[];
 };

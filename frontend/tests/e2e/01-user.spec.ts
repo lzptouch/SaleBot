@@ -13,7 +13,7 @@ test("用户端：销售、客服、工单、资料全链路", async ({ page }) 
 
   // 销售与客服已合并进「消息中心」，用页签按钮切换通道
   await nav(page, "消息中心");
-  await clickButton(page, "销售顾问");
+  await page.locator(".msg-nav-sub", { hasText: "专属销售顾问" }).click();
   await page.locator("textarea").fill("你好");
   await clickButton(page, "发送");
   await expect(page.locator(".message-row").first()).toBeVisible();
@@ -31,9 +31,9 @@ test("用户端：销售、客服、工单、资料全链路", async ({ page }) 
     await expectText(page, "感谢您的肯定");
   }
 
-  await clickButton(page, "在线客服");
-  await clickButton(page, "新建会话");
-  await expectText(page, "客服会话已就绪");
+  await page.goto("http://localhost:5273/messages?tab=service");
+  await page.getByRole("button", { name: /新建咨询/ }).click();
+  await expect(page.locator("body")).toContainText("智能客服为您服务");
   await page.locator("textarea").pressSequentially("如何查询物流", { delay: 30 });
   await clickButton(page, "发送");
   await expectText(page, "物流");

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
-import { Link } from "react-router-dom";
+import { Link, useLocation } from "react-router-dom";
+import { ApiError } from "@salebot/api-client";
 import { Badge, Button, Card, Empty, Spinner } from "@salebot/ui";
 import { mallApi, type ContentActivityArea, type ContentArticle, type ContentHome, type ContentPolicy, type LiveRoom } from "../api";
 import { MallToolbar } from "../components/MallToolbar";
@@ -19,14 +20,27 @@ const POLICY_TABS = [
   { key: "after_sale", label: "售后政策" },
 ] as const;
 
+function tabFromPath(pathname: string): TabKey {
+  if (pathname.includes("/mall/live")) return "live";
+  if (pathname.includes("/mall/policy")) return "policies";
+  return "articles";
+}
+
+function policyFromPath(pathname: string): "service" | "privacy" | "after_sale" | null {
+  const match = pathname.match(/\/mall\/policy\/(service|privacy|after_sale)/);
+  return match ? (match[1] as "service" | "privacy" | "after_sale") : null;
+}
+
 export default function MallContentPage() {
-  const [tab, setTab] = useState<TabKey>("articles");
+  const location = useLocation();
+  const initialPolicy = policyFromPath(location.pathname);
+  const [tab, setTab] = useState<TabKey>(tabFromPath(location.pathname));
   const [articles, setArticles] = useState<ContentArticle[]>([]);
   const [activities, setActivities] = useState<ContentActivityArea[]>([]);
   const [rooms, setRooms] = useState<LiveRoom[]>([]);
   const [home, setHome] = useState<ContentHome | null>(null);
   const [policy, setPolicy] = useState<ContentPolicy | null>(null);
-  const [policyType, setPolicyType] = useState<"service" | "privacy" | "after_sale">("service");
+  const [policyType, setPolicyType] = useState<"service" | "privacy" | "after_sale">(initialPolicy ?? "service");
   const [selectedArticle, setSelectedArticle] = useState<ContentArticle | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
@@ -54,10 +68,21 @@ export default function MallContentPage() {
   useEffect(() => { void load(); }, [load]);
 
   useEffect(() => {
+    setTab(tabFromPath(location.pathname));
+    const code = policyFromPath(location.pathname);
+    if (code) setPolicyType(code);
+  }, [location.pathname]);
+
+  useEffect(() => {
     if (tab !== "policies") return;
     mallApi.policy(policyType)
       .then((data) => { setPolicy(data); setError(""); })
-      .catch((err) => { setPolicy(null); setError(errorText(err, "政策加载失败")); });
+      .catch((err) => {
+        setPolicy(null);
+        // 未配置某类政策属于合法空态，展示「暂无政策内容」而不是红色报错
+        if (err instanceof ApiError && err.status === 404) setError("");
+        else setError(errorText(err, "政策加载失败"));
+      });
   }, [tab, policyType]);
 
   function linkFor(item: { link_type: string; link_value: string }): string {

@@ -4,18 +4,25 @@ from __future__ import annotations
 
 from typing import Any
 
-from fastapi import APIRouter, Depends, File, UploadFile
+from fastapi import APIRouter, Depends, File, Request, UploadFile
+from fastapi.responses import PlainTextResponse
 
 from app.bootstrap.models import Account
 from app.modules.mall import (
+    after_sale,
+    bargain,
     catalog,
     checkout,
     content,
+    distribution,
     favorite,
     files,
     live,
     logistics,
+    luckdraw,
+    marketing,
     member,
+    pickup,
     points,
     promotion,
     recharge,
@@ -23,11 +30,15 @@ from app.modules.mall import (
     review,
     seckill,
     service,
+    sms,
     stock_hold,
+    team,
     wallet,
+    wechat,
     withdraw,
 )
 from app.modules.mall import settings as mall_settings
+from app.modules.mall import sign as sign_service
 from app.modules.mall.payments import PAY_METHODS, get_channel
 from app.platform.identity.auth import require_permission
 from app.shared.config import settings
@@ -285,6 +296,10 @@ async def checkout_preview(payload: dict[str, Any], account: Account = Depends(r
             raw_items,
             user_coupon_id=str(payload.get("user_coupon_id") or "").strip(),
             points_to_use=int(payload.get("points_to_use") or 0),
+            address_id=str(payload.get("address_id") or "").strip(),
+            receiver_address=str(payload.get("receiver_address") or "").strip(),
+            delivery_type=str(payload.get("delivery_type") or "").strip(),
+            selffetch_shop_id=str(payload.get("selffetch_shop_id") or "").strip(),
         )
     )
 
@@ -366,6 +381,9 @@ async def create_order(
         user_coupon_id=str(payload.get("user_coupon_id") or "").strip(),
         address_id=str(payload.get("address_id") or "").strip(),
         points_to_use=int(payload.get("points_to_use") or 0),
+        order_source=str(payload.get("order_source") or payload.get("source") or "h5").strip(),
+        delivery_type=str(payload.get("delivery_type") or "").strip(),
+        selffetch_shop_id=str(payload.get("selffetch_shop_id") or "").strip(),
     )
     sku_ids = [str(item.get("sku_id") or "") for item in (payload.get("items") or [])]
     if sku_ids:
@@ -727,6 +745,7 @@ async def apply_withdrawal(
             channel=str(payload.get("channel") or "manual"),
             account_info=str(payload.get("account_info") or ""),
             request_id=str(payload.get("request_id") or "").strip(),
+            withdraw_account_id=str(payload.get("withdraw_account_id") or "").strip(),
         )
     )
 
@@ -765,3 +784,462 @@ async def payment_callback(payload: dict[str, Any]):
             amount=payload.get("amount"),
         )
     return ok(result)
+
+
+# ---------- 阶段 3：营销增长玩法 ----------
+
+
+@router.get("/order-coupons")
+async def order_coupons(
+    total: float | None = None,
+    account: Account = Depends(require_permission("mall:coupon.read")),
+):
+    """下单可用券：默认返回未使用券；传 total 时按门槛/适用范围做一次可用性预筛。"""
+    items = await promotion.list_my_coupons(account.id, status="unused")
+    if total is not None:
+        for item in items:
+            coupon = item.get("coupon") or {}
+            item["applicable"] = float(total) >= float(coupon.get("threshold_amount") or 0)
+    return ok({"items": items})
+
+
+@router.get("/activity-areas/{area_id}")
+async def activity_area_detail(
+    area_id: str,
+    account: Account = Depends(require_permission("mall:product.read")),
+):
+    return ok(await content.get_activity_area(area_id))
+
+
+@router.get("/team/activities")
+async def team_activities(account: Account = Depends(require_permission("mall:team.read"))):
+    return ok(await team.list_activities())
+
+
+@router.get("/team/activities/{activity_id}")
+async def team_activity_detail(
+    activity_id: str, account: Account = Depends(require_permission("mall:team.read"))
+):
+    return ok(await team.get_activity(activity_id))
+
+
+@router.post("/team/orders")
+async def create_team_order(
+    payload: dict[str, Any],
+    account: Account = Depends(require_permission("mall:team.join")),
+):
+    return ok(await team.create_team_order(account.id, payload))
+
+
+@router.get("/team/found/{found_id}")
+async def team_found_detail(found_id: str, account: Account = Depends(require_permission("mall:team.read"))):
+    return ok(await team.get_found(found_id))
+
+
+@router.get("/team/my")
+async def my_team_founds(
+    page: int = 1,
+    page_size: int = 20,
+    account: Account = Depends(require_permission("mall:team.read")),
+):
+    return ok(await team.my_founds(account.id, page=page, page_size=page_size))
+
+
+@router.get("/bargain/activities")
+async def bargain_activities(account: Account = Depends(require_permission("mall:bargain.read"))):
+    return ok(await bargain.list_bargains())
+
+
+@router.get("/bargain/activities/{bargain_id}")
+async def bargain_activity_detail(
+    bargain_id: str, account: Account = Depends(require_permission("mall:bargain.read"))
+):
+    return ok(await bargain.get_bargain(bargain_id))
+
+
+@router.post("/bargain/sponsor")
+async def sponsor_bargain(
+    payload: dict[str, Any],
+    account: Account = Depends(require_permission("mall:bargain.write")),
+):
+    return ok(
+        await bargain.sponsor(
+            account.id,
+            str(payload.get("activity_id") or payload.get("bargain_id") or "").strip(),
+            request_id=str(payload.get("request_id") or "").strip(),
+        )
+    )
+
+
+@router.post("/bargain/launch/{launch_id}/knife")
+async def knife_bargain_launch(
+    launch_id: str,
+    account: Account = Depends(require_permission("mall:bargain.write")),
+):
+    return ok(await bargain.knife(launch_id, account.id))
+
+
+@router.get("/bargain/launch/{launch_id}")
+async def bargain_launch_detail(
+    launch_id: str, account: Account = Depends(require_permission("mall:bargain.read"))
+):
+    return ok(await bargain.get_launch(launch_id))
+
+
+@router.post("/bargain/launch/{launch_id}/close")
+async def close_bargain_launch(
+    launch_id: str, account: Account = Depends(require_permission("mall:bargain.write"))
+):
+    return ok(await bargain.close_launch(account.id, launch_id))
+
+
+@router.get("/bargain/my")
+async def my_bargain_launches(
+    page: int = 1,
+    page_size: int = 20,
+    account: Account = Depends(require_permission("mall:bargain.read")),
+):
+    return ok(await bargain.my_launches(account.id, page=page, page_size=page_size))
+
+
+@router.post("/bargain/orders")
+async def create_bargain_order(
+    payload: dict[str, Any],
+    account: Account = Depends(require_permission("mall:order.create")),
+):
+    return ok(
+        await bargain.create_bargain_order(
+            account.id,
+            launch_id=str(payload.get("launch_id") or "").strip(),
+            address_id=str(payload.get("address_id") or "").strip(),
+            request_id=str(payload.get("request_id") or "").strip(),
+        )
+    )
+
+
+@router.post("/sign")
+async def sign_in(account: Account = Depends(require_permission("mall:sign.write"))):
+    return ok(await sign_service.sign(account.id))
+
+
+@router.get("/sign/calendar")
+async def sign_calendar(
+    month: str = "",
+    account: Account = Depends(require_permission("mall:sign.read")),
+):
+    return ok(await sign_service.calendar(account.id, month=month))
+
+
+@router.get("/sign/rules")
+async def sign_rules(account: Account = Depends(require_permission("mall:sign.read"))):
+    return ok({"items": await sign_service.list_rules()})
+
+
+@router.get("/luckdraw/prizes")
+async def luckdraw_prizes(account: Account = Depends(require_permission("mall:luckdraw.read"))):
+    return ok({"items": await luckdraw.list_prizes(), "config": await luckdraw.get_config()})
+
+
+@router.get("/luckdraw/config")
+async def luckdraw_config(account: Account = Depends(require_permission("mall:luckdraw.read"))):
+    return ok(await luckdraw.get_config())
+
+
+@router.post("/luckdraw/draw")
+async def luckdraw_draw(
+    payload: dict[str, Any] | None = None,
+    account: Account = Depends(require_permission("mall:luckdraw.use")),
+):
+    request_id = str((payload or {}).get("request_id") or "").strip()
+    return ok(await luckdraw.draw(account.id, request_id=request_id))
+
+
+@router.get("/luckdraw/records")
+async def luckdraw_records(
+    page: int = 1,
+    page_size: int = 20,
+    account: Account = Depends(require_permission("mall:luckdraw.read")),
+):
+    return ok(await luckdraw.list_records(account.id, page=page, page_size=page_size))
+
+
+@router.get("/luckdraw/winners")
+async def luckdraw_winners(
+    limit: int = 20,
+    account: Account = Depends(require_permission("mall:luckdraw.read")),
+):
+    return ok(await luckdraw.winners(limit=limit))
+
+
+@router.get("/marketing/config")
+async def marketing_config(account: Account = Depends(require_permission("mall:marketing.read"))):
+    return ok(await marketing.public_reward_overview(account.id))
+
+
+@router.get("/marketing/mine")
+async def marketing_mine(account: Account = Depends(require_permission("mall:marketing.read"))):
+    return ok(await marketing.mine_invite(account.id))
+
+
+@router.post("/marketing/invite")
+async def bind_marketing_invite(
+    payload: dict[str, Any],
+    account: Account = Depends(require_permission("mall:marketing.read")),
+):
+    return ok(await marketing.bind_invite(account.id, str(payload.get("inviter_id") or "").strip()))
+
+
+# ---------- 阶段 4：分销与提现 ----------
+
+
+@router.get("/distribution/status")
+async def distribution_status(account: Account = Depends(require_permission("mall:distribution.read"))):
+    return ok(await distribution.my_status(account.id))
+
+
+@router.get("/distribution/overview")
+async def distribution_overview(account: Account = Depends(require_permission("mall:distribution.read"))):
+    return ok(await distribution.overview(account.id))
+
+
+@router.post("/distribution/apply")
+async def distribution_apply(
+    payload: dict[str, Any] | None = None,
+    account: Account = Depends(require_permission("mall:distribution.write")),
+):
+    return ok(await distribution.apply(account.id, note=str((payload or {}).get("note") or "")))
+
+
+@router.post("/distribution/bind")
+async def distribution_bind(
+    payload: dict[str, Any],
+    account: Account = Depends(require_permission("mall:distribution.write")),
+):
+    return ok(
+        await distribution.bind_invite(
+            account.id,
+            invite_code=str(payload.get("invite_code") or "").strip(),
+            inviter_id=str(payload.get("inviter_id") or "").strip(),
+        )
+    )
+
+
+@router.get("/distribution/code")
+async def distribution_code(account: Account = Depends(require_permission("mall:distribution.read"))):
+    return ok(await distribution.poster(account.id))
+
+
+@router.get("/distribution/levels")
+async def distribution_levels(account: Account = Depends(require_permission("mall:distribution.read"))):
+    return ok({"items": await distribution.list_levels()})
+
+
+@router.get("/distribution/goods")
+async def distribution_goods(account: Account = Depends(require_permission("mall:distribution.read"))):
+    return ok(await distribution.list_goods())
+
+
+@router.get("/distribution/team")
+async def distribution_team(
+    depth: int = 0,
+    page: int = 1,
+    page_size: int = 20,
+    account: Account = Depends(require_permission("mall:distribution.read")),
+):
+    return ok(await distribution.team(account.id, depth=depth, page=page, page_size=page_size))
+
+
+@router.get("/distribution/orders")
+async def distribution_orders(
+    status: str = "",
+    page: int = 1,
+    page_size: int = 20,
+    account: Account = Depends(require_permission("mall:distribution.read")),
+):
+    return ok(
+        await distribution.list_commissions(
+            account_id=account.id, status=status, page=page, page_size=page_size
+        )
+    )
+
+
+@router.get("/distribution/commissions")
+async def distribution_commissions(
+    status: str = "",
+    page: int = 1,
+    page_size: int = 20,
+    account: Account = Depends(require_permission("mall:distribution.read")),
+):
+    return ok(
+        await distribution.list_commissions(
+            account_id=account.id, status=status, page=page, page_size=page_size
+        )
+    )
+
+
+@router.get("/distribution/month-bill")
+async def distribution_month_bill(
+    account: Account = Depends(require_permission("mall:distribution.read")),
+):
+    return ok(await distribution.month_bill(account.id))
+
+
+@router.get("/distribution/month-bill/{month}")
+async def distribution_month_bill_detail(
+    month: str,
+    account: Account = Depends(require_permission("mall:distribution.read")),
+):
+    return ok(await distribution.month_bill(account.id, month=month))
+
+
+@router.get("/distribution/poster")
+async def distribution_poster(account: Account = Depends(require_permission("mall:distribution.read"))):
+    return ok(await distribution.poster(account.id))
+
+
+@router.get("/withdraw/config")
+async def withdraw_config(account: Account = Depends(require_permission("mall:withdraw.read"))):
+    return ok(await withdraw.get_config())
+
+
+@router.get("/withdraw/accounts")
+async def withdraw_accounts(account: Account = Depends(require_permission("mall:withdraw.read"))):
+    return ok({"items": await withdraw.list_accounts(account.id)})
+
+
+@router.post("/withdraw/accounts")
+async def save_withdraw_account(
+    payload: dict[str, Any],
+    account: Account = Depends(require_permission("mall:withdraw.write")),
+):
+    return ok(await withdraw.save_account(account.id, payload))
+
+
+@router.delete("/withdraw/accounts/{account_row_id}")
+async def delete_withdraw_account(
+    account_row_id: str,
+    account: Account = Depends(require_permission("mall:withdraw.write")),
+):
+    return ok(await withdraw.delete_account(account.id, account_row_id))
+
+
+@router.post("/withdraw/apply")
+async def apply_withdraw_alias(
+    payload: dict[str, Any],
+    account: Account = Depends(require_permission("mall:withdraw.write")),
+):
+    return ok(
+        await withdraw.apply(
+            account.id,
+            payload.get("amount", 0),
+            pay_password=str(payload.get("pay_password") or ""),
+            channel=str(payload.get("channel") or "manual"),
+            account_info=str(payload.get("account_info") or ""),
+            request_id=str(payload.get("request_id") or "").strip(),
+            withdraw_account_id=str(payload.get("withdraw_account_id") or "").strip(),
+        )
+    )
+
+
+@router.get("/withdraw/records")
+async def withdraw_records_alias(
+    status: str = "",
+    page: int = 1,
+    page_size: int = 20,
+    account: Account = Depends(require_permission("mall:withdraw.read")),
+):
+    return ok(
+        await withdraw.list_requests(
+            account.id, status=status, page=page, page_size=page_size
+        )
+    )
+
+
+@router.get("/withdrawals/{request_id}")
+async def withdraw_request_detail(
+    request_id: str,
+    account: Account = Depends(require_permission("mall:withdraw.read")),
+):
+    return ok(await withdraw.get_request(account.id, request_id))
+
+
+# ============================================================================
+# 阶段 5/6 用户端：站点配置、自提、售后增强、短信与微信绑定
+# ============================================================================
+
+
+@router.get("/site-config")
+async def site_config(account: Account = Depends(require_permission("mall:product.read"))):
+    """站点/客服/地图/功能开关（用户端展示，不含任何密钥）。"""
+    return ok(await mall_settings.get_public_settings())
+
+
+@router.get("/selffetch/shops")
+async def selffetch_shops(account: Account = Depends(require_permission("mall:selffetch.read"))):
+    enabled = await mall_settings.feature_enabled("selffetch")
+    return ok({"enabled": enabled, "items": await pickup.list_shops() if enabled else []})
+
+
+@router.get("/selffetch/orders/{order_id}/code")
+async def selffetch_order_code(order_id: str, account: Account = Depends(require_permission("mall:selffetch.read"))):
+    """自提码：仅订单归属用户可见，已核销/过期/取消时不返回明文码。"""
+    return ok(await pickup.user_order_code(order_id, account.id))
+
+
+@router.get("/refund-requests/{request_id}")
+async def my_refund_detail(request_id: str, account: Account = Depends(require_permission("mall:refund.write"))):
+    return ok(await after_sale.get_request_detail(request_id, account_id=account.id))
+
+
+@router.post("/refund-requests/{request_id}/return-logistics")
+async def submit_return_logistics(request_id: str, payload: dict[str, Any], account: Account = Depends(require_permission("mall:refund.write"))):
+    return ok(await after_sale.submit_return_logistics(account.id, request_id, payload))
+
+
+@router.post("/refund-requests/{request_id}/reapply")
+async def reapply_refund(request_id: str, account: Account = Depends(require_permission("mall:refund.write"))):
+    return ok(await after_sale.reapply_request(account.id, request_id))
+
+
+@router.post("/sms/send")
+async def send_sms_code(payload: dict[str, Any], request: Request, account: Account = Depends(require_permission("mall:sms.send"))):
+    """发送验证码：手机号默认取账号绑定手机；按手机号冷却与每日上限限流。"""
+    purpose = str(payload.get("purpose") or "bind").strip()
+    mobile = str(payload.get("mobile") or account.phone or "").strip()
+    ip = request.client.host if request.client else ""
+    return ok(await sms.send_code(account.id, purpose, mobile, ip=ip))
+
+
+@router.get("/wechat/mini/binding")
+async def my_wechat_binding(account: Account = Depends(require_permission("mall:wechat.bind"))):
+    return ok({"binding": await wechat.mini_binding(account.id), "status": await wechat.status()})
+
+
+@router.post("/wechat/mini/bind")
+async def bind_wechat_mini(payload: dict[str, Any], account: Account = Depends(require_permission("mall:wechat.bind"))):
+    return ok(await wechat.bind_mini(account.id, str(payload.get("code") or "")))
+
+
+@router.delete("/wechat/mini/bind")
+async def unbind_wechat_mini(account: Account = Depends(require_permission("mall:wechat.bind"))):
+    return ok(await wechat.unbind_mini(account.id))
+
+
+@router.get("/wechat/oa/callback")
+async def oa_callback_verify(signature: str = "", timestamp: str = "", nonce: str = "", echostr: str = ""):
+    """公众号服务器配置校验（公开端点，验签失败返回 403）。"""
+    cfg = await mall_settings.get_group_settings("wechat")
+    token = str(cfg["values"].get("wechat.token") or "")
+    if not token and not cfg["values"].get("wechat.mock"):
+        raise DomainError("WECHAT_OA_NOT_CONFIGURED", "公众号 Token 未配置", 503)
+    if token and wechat.oa_signature(token, timestamp, nonce) != signature:
+        raise DomainError("WECHAT_OA_SIGNATURE_INVALID", "公众号回调签名校验失败", 403)
+    return PlainTextResponse(echostr or "")
+
+
+@router.post("/wechat/oa/callback")
+async def oa_callback_message(request: Request, signature: str = "", timestamp: str = "", nonce: str = ""):
+    """公众号消息回调：关键词自动回复（明文模式）。"""
+    body = (await request.body()).decode("utf-8", "replace")
+    result = await wechat.oa_handle(body, signature=signature, timestamp=timestamp, nonce=nonce)
+    return PlainTextResponse(result.get("xml") or "")

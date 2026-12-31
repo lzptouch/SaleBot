@@ -101,7 +101,12 @@ async def list_sessions(*, admin: bool = False) -> dict[str, Any]:
             data["live"] = _session_window_ok(row, moment)
             items = (
                 await db.execute(
-                    select(MallSeckillItem).where(MallSeckillItem.session_id == row.id).order_by(MallSeckillItem.created_at)
+                    select(MallSeckillItem)
+                    .where(
+                        MallSeckillItem.session_id == row.id,
+                        *([] if admin else [MallSeckillItem.status == "on"]),
+                    )
+                    .order_by(MallSeckillItem.created_at)
                 )
             ).scalars().all()
             data["items"] = [await _item_snapshot(db, item) for item in items]
@@ -131,12 +136,15 @@ async def add_item(session_id: str, payload: dict[str, Any]) -> dict[str, Any]:
     sku_id = str(payload.get("sku_id") or "").strip()
     price = _money(payload.get("seckill_price"))
     stock = int(payload.get("activity_stock", 0) or 0)
+    per_user_limit = int(payload.get("per_user_limit", 0) or 0)
     if not sku_id:
         raise DomainError("VALIDATION_ERROR", "缺少规格 ID", 422)
     if price <= 0:
         raise DomainError("VALIDATION_ERROR", "秒杀价必须大于 0", 422)
     if stock < 0:
         raise DomainError("VALIDATION_ERROR", "活动库存不能为负", 422)
+    if per_user_limit < 0:
+        raise DomainError("VALIDATION_ERROR", "每人限购不能为负（0 表示不限购）", 422)
     async with SessionLocal() as db:
         async with db.begin():
             session = await db.get(MallSeckillSession, session_id)
@@ -151,6 +159,7 @@ async def add_item(session_id: str, payload: dict[str, Any]) -> dict[str, Any]:
                 sku_id=sku_id,
                 seckill_price=price,
                 activity_stock=stock,
+                per_user_limit=per_user_limit,
             )
             db.add(item)
             try:
@@ -176,8 +185,41 @@ async def update_item(item_id: str, payload: dict[str, Any]) -> dict[str, Any]:
                 if stock < int(item.sold or 0):
                     raise DomainError("MALL_SECKILL_STOCK_INVALID", "活动库存不能小于已售数量", 422)
                 item.activity_stock = stock
+            if "per_user_limit" in payload:
+                limit = int(payload.get("per_user_limit") or 0)
+                if limit < 0:
+                    raise DomainError("VALIDATION_ERROR", "每人限购不能为负（0 表示不限购）", 422)
+                item.per_user_limit = limit
+            if "status" in payload:
+                status = str(payload.get("status") or "on")
+                if status not in {"on", "off"}:
+                    raise DomainError("VALIDATION_ERROR", "商品状态只能是 on / off", 422)
+                item.status = status
             await db.flush()
             return await _item_snapshot(db, item)
+
+
+async def batch_update_items(item_ids: list[str], status: str) -> dict[str, Any]:
+    """批量上下架秒杀商品（后台列表）。"""
+    if status not in {"on", "off"}:
+        raise DomainError("VALIDATION_ERROR", "商品状态只能是 on / off", 422)
+    ids = [str(x) for x in (item_ids or []) if str(x).strip()]
+    if not ids:
+        raise DomainError("VALIDATION_ERROR", "请选择要操作的秒杀商品", 422)
+    async with SessionLocal() as db:
+        async with db.begin():
+            result = await db.execute(
+                update(MallSeckillItem).where(MallSeckillItem.id.in_(ids)).values(status=status)
+            )
+            return {"updated": int(result.rowcount or 0), "status": status}
+
+
+async def get_item(item_id: str) -> dict[str, Any]:
+    async with SessionLocal() as db:
+        item = await db.get(MallSeckillItem, item_id)
+        if not item:
+            raise DomainError("MALL_SECKILL_ITEM_NOT_FOUND", "秒杀商品不存在", 404)
+        return await _item_snapshot(db, item)
 
 
 async def remove_item(item_id: str) -> dict[str, Any]:
@@ -220,12 +262,38 @@ async def create_seckill_order(
                     ).scalars().all()
                     return {"order": model_dict(existing), "items": [model_dict(i) for i in items], "idempotent": True}
 
-            item = await db.get(MallSeckillItem, item_id)
+            item = await db.scalar(
+                select(MallSeckillItem).where(MallSeckillItem.id == item_id).with_for_update()
+            )
             if not item:
                 raise DomainError("MALL_SECKILL_ITEM_NOT_FOUND", "秒杀商品不存在", 404)
+            if item.status != "on":
+                raise DomainError("MALL_SECKILL_ITEM_OFF", "秒杀商品已下架", 409)
             session = await db.get(MallSeckillSession, item.session_id)
             if not session or not _session_window_ok(session, moment):
                 raise DomainError("MALL_SECKILL_NOT_LIVE", "秒杀活动未开始或已结束", 409)
+            if item.per_user_limit and item.per_user_limit > 0:
+                used_rows = (
+                    await db.execute(
+                        select(OrderItem.quantity)
+                        .join(Order, Order.id == OrderItem.order_id)
+                        .where(
+                            Order.account_id == account_id,
+                            Order.source == "seckill",
+                            Order.activity_id == session.id,
+                            Order.status != states.ORDER_CANCELLED,
+                            OrderItem.sku_id == item.sku_id,
+                        )
+                        .with_for_update()
+                    )
+                ).scalars().all()
+                used = sum(int(q or 0) for q in used_rows)
+                if used + quantity > item.per_user_limit:
+                    raise DomainError(
+                        "MALL_SECKILL_LIMIT_EXCEEDED",
+                        f"超出每人限购数量（每人限购 {item.per_user_limit} 件）",
+                        409,
+                    )
             # 条件 UPDATE：判断与扣减一步完成，活动库存 1 并发 10 单恰 1 单成功
             result = await db.execute(
                 update(MallSeckillItem)
@@ -348,6 +416,8 @@ __all__ = [
     "save_session",
     "list_sessions",
     "add_item",
+    "batch_update_items",
+    "get_item",
     "update_item",
     "remove_item",
     "create_seckill_order",

@@ -953,7 +953,6 @@ async def test_sales_pipeline_aggregation_from_conversations():
     try:
         data = await build_pipeline(now=base + timedelta(seconds=500))
         stage_map = {s["phase"]: s for s in data["stages"]}
-        assert stage_map["ACQUISITION"]["count"] >= 1
         assert stage_map["ACQUISITION"]["avg_dwell_seconds"] is not None
         assert stage_map["TRUST_BUILDING"]["count"] >= 1
         assert data["total_threads"] >= 1

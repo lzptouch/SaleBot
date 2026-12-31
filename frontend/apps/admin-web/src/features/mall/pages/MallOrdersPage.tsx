@@ -1,8 +1,10 @@
 import { useCallback, useEffect, useState } from "react";
+import { downloadFile } from "@salebot/api-client";
 import {
   Badge,
   Button,
   Card,
+  DataTable,
   DetailGrid,
   Empty,
   Feedback,
@@ -16,6 +18,7 @@ import {
 } from "@salebot/ui";
 import type { MallOrder } from "@salebot/types";
 import { adminMallApi, type MallRefundRequest } from "../api";
+import { fulfillmentApi } from "../platformApi";
 
 const STATUS_FILTERS = [
   { value: "", label: "全部" },
@@ -57,6 +60,9 @@ export default function MallOrdersPage() {
   const [busy, setBusy] = useState(false);
   const [detail, setDetail] = useState<MallOrder | null>(null);
   const [logisticsNo, setLogisticsNo] = useState("");
+  const [companyCode, setCompanyCode] = useState("SF");
+  const [orderType, setOrderType] = useState("");
+  const [note, setNote] = useState("");
   const [refunds, setRefunds] = useState<MallRefundRequest[]>([]);
   const [refundStatus, setRefundStatus] = useState("applied");
 
@@ -74,7 +80,7 @@ export default function MallOrdersPage() {
     setLoading(true);
     setError("");
     try {
-      const data = await adminMallApi.orders({ status, page_size: 50 });
+      const data = await adminMallApi.orders({ status, order_type: orderType || undefined, page_size: 50 });
       setOrders(data.items ?? []);
       setTotal(data.total ?? 0);
     } catch (err) {
@@ -82,7 +88,7 @@ export default function MallOrdersPage() {
     } finally {
       setLoading(false);
     }
-  }, [status]);
+  }, [status, orderType]);
 
   useEffect(() => {
     void load();
@@ -120,7 +126,7 @@ export default function MallOrdersPage() {
     <Page
       title="商城订单履约"
       description="发货、取消与退款。退款在未发货时回补库存，已发货不回补。"
-      actions={<Button variant="secondary" onClick={() => void load()}>刷新</Button>}
+      actions={<span className="app-actions"><Button variant="secondary" onClick={() => void downloadFile(`/admin/mall/orders/export?status=${encodeURIComponent(status)}&order_type=${encodeURIComponent(orderType)}`, "mall-orders.csv")}>导出 CSV</Button><Button variant="secondary" onClick={() => void load()}>刷新</Button></span>}
     >
       <Feedback error={error} message={notice} />
 
@@ -134,6 +140,9 @@ export default function MallOrdersPage() {
             {filter.label}
           </Button>
         ))}
+        <select className="sb-input" style={{ width: "auto" }} value={orderType} onChange={(e) => setOrderType(e.target.value)}>
+          <option value="">全部类型</option><option value="normal">普通</option><option value="seckill">秒杀</option><option value="team">拼团</option><option value="bargain">砍价</option>
+        </select>
         <span className="muted">共 {total} 笔订单</span>
       </div>
 
@@ -168,8 +177,12 @@ export default function MallOrdersPage() {
                     </>
                   ) : null}
                   {req.status === "approved" && req.type === "return_refund" ? (
-                    <Button onClick={() => void act(() => adminMallApi.refundReceipt(req.id, "退货已收到"), "已确认收货并退款").then(loadRefunds)}>确认收货</Button>
+                    <>
+                      <Button onClick={() => void act(() => adminMallApi.refundReceipt(req.id, "退货已收到"), "已确认收货并退款").then(loadRefunds)}>确认收货</Button>
+                      <Button variant="danger" onClick={() => void act(() => fulfillmentApi.rejectReceipt(req.id, "退货验收不通过"), "已拒绝收货，用户可再次申请").then(loadRefunds)}>拒绝收货</Button>
+                    </>
                   ) : null}
+                  {(req as unknown as Data).return_tracking_no ? <span className="app-small muted">退货物流：{(req as unknown as Data).return_company_code || "—"} / {(req as unknown as Data).return_tracking_no}</span> : null}
                 </div>
               </div>
             ))}
@@ -235,15 +248,25 @@ export default function MallOrdersPage() {
           />
 
           <div className="toolbar">
+            <Field label="快递公司编码">
+              <Input value={companyCode} onChange={(e) => setCompanyCode(e.target.value.toUpperCase())} placeholder="SF / YD / ZT" />
+            </Field>
             <Field label="物流单号">
               <Input value={logisticsNo} onChange={(e) => setLogisticsNo(e.target.value)} placeholder="发货时填写" />
             </Field>
             <Button
               variant="secondary"
               disabled={busy || detail.status !== "paid"}
-              onClick={() => void act(() => adminMallApi.shipOrder(detail.id, logisticsNo), "已发货")}
+              onClick={() => void act(() => adminMallApi.shipOrder(detail.id, logisticsNo, companyCode), "已发货")}
             >
               发货
+            </Button>
+            <Button
+              variant="secondary"
+              disabled={busy || detail.status !== "shipped" || !logisticsNo}
+              onClick={() => void act(() => fulfillmentApi.changeDelivery(detail.id, { company_code: companyCode, tracking_no: logisticsNo }), "快递已修改并记录日志")}
+            >
+              改快递
             </Button>
             <Button
               variant="danger"
@@ -265,6 +288,28 @@ export default function MallOrdersPage() {
               退款
             </Button>
           </div>
+          <div className="toolbar">
+            <Field label="管理员备注">
+              <Input value={note} onChange={(e) => setNote(e.target.value)} placeholder="内部备注（用户不可见）" />
+            </Field>
+            <Button variant="secondary" disabled={busy || !note} onClick={() => void act(async () => { await fulfillmentApi.addOrderNote(detail.id, note); setNote(""); }, "备注已保存")}>保存备注</Button>
+            {!(detail as unknown as Data).deleted_at ? (
+              <Button variant="danger" disabled={busy || !["created", "cancelled", "refunded"].includes(detail.status)} onClick={() => void act(() => fulfillmentApi.deleteOrder(detail.id), "订单已软删")}>软删订单</Button>
+            ) : (
+              <Button variant="secondary" onClick={() => void act(() => fulfillmentApi.restoreOrder(detail.id), "订单已恢复")}>恢复订单</Button>
+            )}
+            {detail.status === "shipped" ? <span className="app-small muted">已发货订单可修改快递</span> : null}
+          </div>
+
+          <h3>订单日志</h3>
+          {((detail as unknown as Data).logs ?? []).length ? (
+            <DataTable headers={["时间", "动作", "内容", "操作者"]} rows={(((detail as unknown as Data).logs ?? []) as Data[]).map((log) => [formatTime(log.created_at), log.action, log.content, `${log.actor_role || ""} ${log.actor_id || "system"}`])} />
+          ) : <Empty>暂无日志</Empty>}
+
+          <h3>发货单</h3>
+          {((detail as unknown as Data).deliveries ?? []).length ? (
+            <DataTable headers={["快递公司", "单号", "状态", "发货时间"]} rows={(((detail as unknown as Data).deliveries ?? []) as Data[]).map((d) => [d.company_name || d.company_code, d.tracking_no, d.status, formatTime(d.shipped_at)])} />
+          ) : <Empty>暂无发货单</Empty>}
 
           <h3>商品明细</h3>
           {detail.items?.length ? (

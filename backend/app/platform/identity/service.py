@@ -126,6 +126,16 @@ async def create_account(payload: dict[str, Any], actor: Account) -> Account:
             db.add(CustomerProfile(account_id=account.id, nickname=account.display_name))
         await db.commit()
         await db.refresh(account)
+    # 阶段 3 营销奖励：注册奖励与邀请绑定（失败不影响账号创建主链路）
+    if primary_role == "user":
+        try:
+            from app.modules.mall import marketing
+
+            await marketing.on_registered(account.id, str(payload.get("inviter_account_id") or "").strip())
+        except Exception as exc:  # noqa: BLE001
+            import logging
+
+            logging.getLogger("identity.account").warning("marketing register reward failed: %s", exc)
     return account
 
 

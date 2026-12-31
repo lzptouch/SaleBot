@@ -3,6 +3,7 @@ import { clickButton, expectText, login, nav } from "./helpers";
 
 const USER = "http://localhost:5273";
 const ADMIN = "http://localhost:5276";
+const WIDGET_BASE = process.env.WIDGET_BASE || "http://127.0.0.1:8100";
 
 test("用户端帮助中心检索、阅读与反馈，销售方案确认报价", async ({ page }) => {
   await login(page, USER, "user01", "User@123456");
@@ -16,6 +17,7 @@ test("用户端帮助中心检索、阅读与反馈，销售方案确认报价",
   await expectText(page, "感谢反馈，很高兴帮到您");
 
   await nav(page, "消息中心");
+  await page.locator(".msg-nav-sub", { hasText: "专属销售顾问" }).click();
   await expectText(page, "方案与预约");
   const acceptButton = page.getByRole("button", { name: "确认报价", exact: true }).first();
   if (await acceptButton.count()) {
@@ -54,10 +56,10 @@ test("管理端帮助文章维护、SLA 策略保存与销售报价创建", asyn
 });
 
 test("Web Widget 脚本可被第三方页面加载并展开对话面板", async ({ page }) => {
-  const script = await page.request.get("http://127.0.0.1:8100/widget.js");
+  const script = await page.request.get(`${WIDGET_BASE}/widget.js`);
   expect(script.status()).toBe(200);
   expect(await script.text()).toContain("salebot_widget_vid");
-  await page.goto("http://127.0.0.1:8100/widget-demo");
+  await page.goto(`${WIDGET_BASE}/widget-demo`);
   await page.getByRole("button", { name: "在线客服", exact: true }).click();
   await expect(page.getByText("SaleBot 智能客服", { exact: true })).toBeVisible();
 });

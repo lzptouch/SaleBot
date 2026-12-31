@@ -1,4 +1,5 @@
 import { api } from "@salebot/api-client";
+import type { Data } from "@salebot/ui";
 import type {
   CheckoutPreview,
   HotProductBoard,
@@ -79,8 +80,8 @@ export const mallApi = {
   clearInvalidCart: () => api.delete<{ removed: number }>("/mall/cart/invalid"),
   removeCart: (id: string) => api.delete(`/mall/cart/${encodeURIComponent(id)}`),
 
-  previewCheckout: (items: Array<{ sku_id?: string; product_id?: string; quantity: number }>, userCouponId = "", pointsToUse = 0) =>
-    api.post<CheckoutPreview & { points_use: number; points_discount: number; points_balance: number }>("/mall/checkout/preview", { items, user_coupon_id: userCouponId, points_to_use: pointsToUse }),
+  previewCheckout: (items: Array<{ sku_id?: string; product_id?: string; quantity: number }>, userCouponId = "", pointsToUse = 0, extra: { address_id?: string; receiver_address?: string; delivery_type?: string; selffetch_shop_id?: string } = {}) =>
+    api.post<CheckoutPreview & { points_use: number; points_discount: number; points_balance: number }>("/mall/checkout/preview", { items, user_coupon_id: userCouponId, points_to_use: pointsToUse, ...extra }),
 
   addresses: () => api.get<{ items: MallAddress[] }>("/mall/addresses"),
   createAddress: (body: Omit<MallAddress, "id" | "account_id">) => api.post<MallAddress>("/mall/addresses", body),
@@ -95,6 +96,9 @@ export const mallApi = {
     user_coupon_id?: string;
     address_id?: string;
     points_to_use?: number;
+    delivery_type?: string;
+    selffetch_shop_id?: string;
+    order_source?: string;
   }) => api.post<{ order: MallOrder; items: unknown[]; idempotent: boolean }>("/mall/orders", body),
   orders: (params: { status?: string; page?: number; page_size?: number } = {}) =>
     api.get<Paged<MallOrder>>(`/mall/orders${query({ ...params })}`),
@@ -134,8 +138,18 @@ export const mallApi = {
     api.get<{ order_no: string; logistics_no: string; company_name: string; status_label: string; trail: Array<{ status: string; status_label: string; text: string; reached: boolean }> }>(
       `/mall/orders/${encodeURIComponent(orderId)}/logistics`,
     ),
-  createRefundRequest: (orderId: string, body: { order_item_id: string; type: string; amount: number; reason: string }) =>
+  createRefundRequest: (orderId: string, body: { order_item_id: string; type: string; amount: number; reason: string; quantity?: number; evidence_images?: string[] }) =>
     api.post<MallRefundRequest>(`/mall/orders/${encodeURIComponent(orderId)}/refund-requests`, body),
+  selffetchShops: () => api.get<{ enabled: boolean; items: Array<{ id: string; name: string; address: string; phone: string; business_hours: string; status: string }> }>("/mall/selffetch/shops"),
+  selffetchCode: (orderId: string) => api.get<{ order_id: string; verification_code: string; verification_status: string; verified: boolean; expired: boolean; status: string; shop?: { name: string; address: string } | null }>(`/mall/selffetch/orders/${encodeURIComponent(orderId)}/code`),
+  submitReturnLogistics: (requestId: string, body: { company_code: string; tracking_no: string }) =>
+    api.post<MallRefundRequest>(`/mall/refund-requests/${encodeURIComponent(requestId)}/return-logistics`, body),
+  reapplyRefund: (requestId: string) => api.post<MallRefundRequest>(`/mall/refund-requests/${encodeURIComponent(requestId)}/reapply`, {}),
+  siteConfig: () => api.get<{ site: Record<string, any>; service: Record<string, any>; map: Record<string, any>; features: Record<string, any> }>("/mall/site-config"),
+  sendSmsCode: (purpose: string, mobile?: string) => api.post<{ sent: boolean; provider: string; expires_in: number; debug_code?: string }>("/mall/sms/send", { purpose, mobile }),
+  wechatBinding: () => api.get<{ binding: Record<string, any> | null; status: Record<string, any> }>("/mall/wechat/mini/binding"),
+  bindWechatMini: (code: string) => api.post<Record<string, any>>("/mall/wechat/mini/bind", { code }),
+  unbindWechatMini: () => api.delete<Record<string, any>>("/mall/wechat/mini/bind"),
   myRefundRequests: (orderId = "") =>
     api.get<Paged<MallRefundRequest>>(`/mall/refund-requests${query({ order_id: orderId })}`),
   cancelRefundRequest: (requestId: string) =>
@@ -178,6 +192,7 @@ export const mallApi = {
     channel: string;
     account_info: string;
     request_id: string;
+    withdraw_account_id?: string;
   }) => api.post<WithdrawRequest>("/mall/withdrawals", body),
   cancelWithdrawal: (id: string) =>
     api.post<WithdrawRequest>(`/mall/withdrawals/${encodeURIComponent(id)}/cancel`, {}),
@@ -191,6 +206,401 @@ export const mallApi = {
   liveRoom: (id: string) => api.get<LiveRoom>(`/mall/live/rooms/${encodeURIComponent(id)}`),
   uploadReviewImage: (file: File) => api.upload<{ url: string }>("/mall/review-images/upload", file),
   hotProducts: () => api.get<HotProductBoard>("/user/messages/hot-products"),
+
+  orderCoupons: (total?: number) =>
+    api.get<{ items: MallUserCoupon[] }>(`/mall/order-coupons${query({ total })}`),
+  activityArea: (id: string) =>
+    api.get<MallActivityAreaDetail>(`/mall/activity-areas/${encodeURIComponent(id)}`),
+
+  teamActivities: () => api.get<{ items: MallTeamActivity[] }>("/mall/team/activities"),
+  teamActivity: (id: string) =>
+    api.get<MallTeamActivity>(`/mall/team/activities/${encodeURIComponent(id)}`),
+  createTeamOrder: (body: {
+    mode?: "open" | "join";
+    activity_id?: string;
+    found_id?: string;
+    address_id?: string;
+    request_id?: string;
+  }) => api.post<MallTeamOrderResult>("/mall/team/orders", body),
+  teamFound: (id: string) => api.get<MallTeamFound>(`/mall/team/found/${encodeURIComponent(id)}`),
+  myTeam: (page = 1) => api.get<Paged<MallTeamFound>>(`/mall/team/my${query({ page, page_size: 20 })}`),
+
+  bargainActivities: () => api.get<{ items: MallBargainActivity[] }>("/mall/bargain/activities"),
+  bargainActivity: (id: string) =>
+    api.get<MallBargainActivity>(`/mall/bargain/activities/${encodeURIComponent(id)}`),
+  sponsorBargain: (activityId: string, requestId: string) =>
+    api.post<MallBargainLaunch>("/mall/bargain/sponsor", { activity_id: activityId, request_id: requestId }),
+  knifeBargain: (launchId: string) =>
+    api.post<MallBargainLaunch>(`/mall/bargain/launch/${encodeURIComponent(launchId)}/knife`, {}),
+  bargainLaunch: (id: string) =>
+    api.get<MallBargainLaunch>(`/mall/bargain/launch/${encodeURIComponent(id)}`),
+  closeBargainLaunch: (id: string) =>
+    api.post<MallBargainLaunch>(`/mall/bargain/launch/${encodeURIComponent(id)}/close`, {}),
+  myBargain: (page = 1) => api.get<Paged<MallBargainLaunch>>(`/mall/bargain/my${query({ page, page_size: 20 })}`),
+  createBargainOrder: (body: { launch_id: string; address_id?: string; request_id: string }) =>
+    api.post<{ order: MallOrder; items: unknown[]; idempotent: boolean }>("/mall/bargain/orders", body),
+
+  signIn: () => api.post<MallSignResult>("/mall/sign", {}),
+  signCalendar: (month = "") => api.get<MallSignCalendar>(`/mall/sign/calendar${query({ month })}`),
+  signRules: () => api.get<{ items: MallSignRule[] }>("/mall/sign/rules"),
+
+  luckdrawPrizes: () =>
+    api.get<{ items: MallLuckdrawPrize[]; config: MallLuckdrawConfig }>("/mall/luckdraw/prizes"),
+  luckdrawConfig: () => api.get<MallLuckdrawConfig>("/mall/luckdraw/config"),
+  luckdrawDraw: (requestId: string) =>
+    api.post<MallLuckdrawResult>("/mall/luckdraw/draw", { request_id: requestId }),
+  luckdrawRecords: (page = 1) =>
+    api.get<Paged<MallLuckdrawRecord>>(`/mall/luckdraw/records${query({ page, page_size: 20 })}`),
+  luckdrawWinners: (limit = 20) =>
+    api.get<{ items: MallLuckdrawWinner[] }>(`/mall/luckdraw/winners${query({ limit })}`),
+
+  marketingConfig: () => api.get<MallMarketingConfig>("/mall/marketing/config"),
+  marketingMine: () => api.get<{ invited_by: string; invite_count: number }>("/mall/marketing/mine"),
+  bindInvite: (inviterId: string) =>
+    api.post<Data>("/mall/marketing/invite", { inviter_id: inviterId }),
+
+  distributionStatus: () => api.get<MallDistributionStatus>("/mall/distribution/status"),
+  distributionOverview: () => api.get<MallDistributionOverview>("/mall/distribution/overview"),
+  applyDistribution: (note = "") => api.post<Data>("/mall/distribution/apply", { note }),
+  bindDistribution: (body: { invite_code?: string; inviter_id?: string }) =>
+    api.post<Data>("/mall/distribution/bind", body),
+  distributionPoster: () =>
+    api.get<{ invite_code: string; invite_link: string; share_text: string }>("/mall/distribution/poster"),
+  distributionLevels: () => api.get<{ items: MallDistributionLevel[] }>("/mall/distribution/levels"),
+  distributionGoods: () =>
+    api.get<{ items: Array<{ id: string; product_id: string; ratio: number; is_distribution: boolean; product?: { id: string; title: string } }> }>(
+      "/mall/distribution/goods",
+    ),
+  distributionTeam: (depth = 0, page = 1) =>
+    api.get<Paged<MallDistributionTeamItem> & { counts: Record<string, number> }>(
+      `/mall/distribution/team${query({ depth, page, page_size: 20 })}`,
+    ),
+  distributionOrders: (status = "", page = 1) =>
+    api.get<Paged<MallDistributionCommission>>(`/mall/distribution/orders${query({ status, page, page_size: 20 })}`),
+  distributionCommissions: (status = "", page = 1) =>
+    api.get<Paged<MallDistributionCommission>>(`/mall/distribution/commissions${query({ status, page, page_size: 20 })}`),
+  distributionMonthBill: () => api.get<{ items: MallDistributionMonthBill[] }>("/mall/distribution/month-bill"),
+  distributionMonthBillDetail: (month: string) =>
+    api.get<MallDistributionMonthBillDetail>(`/mall/distribution/month-bill/${encodeURIComponent(month)}`),
+
+  withdrawConfig: () => api.get<MallWithdrawConfig>("/mall/withdraw/config"),
+  withdrawAccounts: () => api.get<{ items: MallWithdrawAccount[] }>("/mall/withdraw/accounts"),
+  createWithdrawAccount: (body: { channel: string; account_info: string; is_default?: boolean }) =>
+    api.post<MallWithdrawAccount>("/mall/withdraw/accounts", body),
+  deleteWithdrawAccount: (id: string) =>
+    api.delete<{ id: string; deleted: boolean }>(`/mall/withdraw/accounts/${encodeURIComponent(id)}`),
+  withdrawDetail: (id: string) => api.get<WithdrawRequest>(`/mall/withdrawals/${encodeURIComponent(id)}`),
+};
+
+export type MallTeamActivity = {
+  id: string;
+  product_id: string;
+  sku_id: string;
+  team_price: number;
+  people_num: number;
+  time_limit_seconds: number;
+  starts_at: string;
+  ends_at: string;
+  status: string;
+  stock: number;
+  sold: number;
+  per_user_limit: number;
+  remaining_stock: number;
+  live: boolean;
+  product?: { id: string; title: string; image_url: string; delivery_type: string; status: string };
+  sku?: { id: string; spec_text: string; code: string; price: number; stock: number };
+  open_founds?: MallTeamFound[];
+};
+
+export type MallTeamFollow = {
+  id: string;
+  found_id: string;
+  account_id: string;
+  order_id: string;
+  is_leader: boolean;
+  status: string;
+  joined_at?: string;
+};
+
+export type MallTeamFound = {
+  id: string;
+  activity_id: string;
+  leader_account_id: string;
+  need: number;
+  joined: number;
+  status: string;
+  expire_at: string;
+  order_id: string;
+  activity?: MallTeamActivity;
+  follows?: MallTeamFollow[];
+  paid_count?: number;
+  pending_count?: number;
+  remaining?: number;
+  my_follow?: MallTeamFollow | null;
+};
+
+export type MallTeamOrderResult = {
+  order: MallOrder;
+  items: unknown[];
+  idempotent: boolean;
+  found?: MallTeamFound;
+};
+
+export type MallBargainActivity = {
+  id: string;
+  product_id: string;
+  sku_id: string;
+  start_price: number;
+  floor_price: number;
+  starts_at: string;
+  ends_at: string;
+  time_limit_seconds: number;
+  limit_count: number;
+  knife_min_amount: number;
+  knife_max_amount: number;
+  status: string;
+  live: boolean;
+  product?: { id: string; title: string; image_url: string; delivery_type: string; status: string };
+  sku?: { id: string; spec_text: string; code: string; price: number; stock: number };
+  success_count?: number;
+};
+
+export type MallBargainKnife = {
+  id: string;
+  helper_account_id: string;
+  amount: number;
+  created_at: string;
+};
+
+export type MallBargainLaunch = {
+  id: string;
+  bargain_id: string;
+  account_id: string;
+  current_price: number;
+  status: string;
+  expire_at: string;
+  order_id: string;
+  idempotent?: boolean;
+  cut_amount?: number;
+  remaining_amount?: number;
+  knife_count?: number;
+  knives?: MallBargainKnife[];
+  bargain?: MallBargainActivity;
+};
+
+export type MallSignRule = {
+  id: string;
+  days: number;
+  reward_integral: number;
+  reward_growth: number;
+  is_cycle: boolean;
+  status: string;
+};
+
+export type MallSignRecord = {
+  id: string;
+  sign_date: string;
+  days: number;
+  reward_integral: number;
+  reward_growth: number;
+  created_at?: string;
+};
+
+export type MallSignResult = {
+  record: MallSignRecord;
+  already_signed: boolean;
+  days: number;
+  reward_integral: number;
+  reward_growth: number;
+};
+
+export type MallSignCalendar = {
+  month: string;
+  today: string;
+  signed_today: boolean;
+  continuous_days: number;
+  total_days: number;
+  records: MallSignRecord[];
+  rules: MallSignRule[];
+};
+
+export type MallLuckdrawConfig = {
+  enabled: boolean;
+  cost_integral: number;
+  daily_limit: number;
+  total_limit: number;
+};
+
+export type MallLuckdrawPrize = {
+  id: string;
+  name: string;
+  prize_type: string;
+  value: string;
+  weight: number;
+  stock: number;
+  status: string;
+  sort_order: number;
+  available: boolean;
+};
+
+export type MallLuckdrawRecord = {
+  id: string;
+  prize_id: string;
+  prize_name: string;
+  prize_type: string;
+  cost_integral: number;
+  result: string;
+  prize_points?: number;
+  coupon_id?: string;
+  points_balance?: number;
+  created_at?: string;
+};
+
+export type MallLuckdrawResult = {
+  record: MallLuckdrawRecord;
+  idempotent: boolean;
+  config: MallLuckdrawConfig;
+};
+
+export type MallLuckdrawWinner = {
+  id: string;
+  prize_name: string;
+  prize_type: string;
+  result: string;
+  account_hint: string;
+  created_at: string;
+};
+
+export type MallMarketingConfig = {
+  enabled: boolean;
+  register: { enabled: boolean; points: number; growth: number; coupon_ids: string[] };
+  order: {
+    enabled: boolean;
+    points_fixed: number;
+    points_per_yuan: number;
+    growth_fixed: number;
+    growth_per_yuan: number;
+  };
+  invite: {
+    enabled: boolean;
+    inviter_points: number;
+    invitee_points: number;
+    inviter_growth: number;
+    invitee_growth: number;
+    inviter_coupon_ids: string[];
+    invitee_coupon_ids: string[];
+  };
+  activities: { team: boolean; bargain: boolean; sign: boolean; luckdraw: boolean };
+};
+
+export type MallActivityAreaDetail = {
+  id: string;
+  title: string;
+  subtitle: string;
+  products: Array<{ id: string; title: string; image_url: string; price: number; status: string }>;
+  coupons: Array<{ id: string; title: string; type: string; threshold_amount: number; discount_amount: number; discount_rate: number; get_type: string }>;
+  marketing_items: Array<{ type: string; item: MallTeamActivity | MallBargainActivity | SeckillSession }>;
+};
+
+export type MallDistributionLevel = {
+  id: string;
+  name: string;
+  level: number;
+  ratio: number;
+  condition_type: string;
+  condition_value: number;
+  status: string;
+};
+
+export type MallDistributionMember = {
+  id: string;
+  account_id: string;
+  level_id: string;
+  is_distribution: boolean;
+  is_frozen: boolean;
+  invite_code: string;
+  parent_account_id: string;
+  applied_at?: string;
+  approved_at?: string;
+  level?: { id: string; name: string; level: number; ratio: number } | null;
+};
+
+export type MallDistributionStatus = {
+  enabled: boolean;
+  member: MallDistributionMember | null;
+  latest_application: { id: string; status: string; note: string; reviewer_note: string } | null;
+};
+
+export type MallDistributionOverview = {
+  enabled: boolean;
+  config: { max_depth: number; settle_days: number };
+  member: MallDistributionMember | null;
+  level: { id: string; name: string; level: number; ratio: number } | null;
+  invite_code: string;
+  invite_link: string;
+  parent_account_id: string;
+  wallet: { balance: number; frozen: number; available: number };
+  commission: { pending: number; settled: number; invalid: number; total: number; counts?: Record<string, number> };
+  order_count: number;
+  invite_count: number;
+  fans: { depth_1: number; depth_2: number; depth_3: number; total: number };
+};
+
+export type MallDistributionTeamItem = {
+  account_id: string;
+  display_name: string;
+  username: string;
+  depth: number;
+  bound_at: string;
+};
+
+export type MallDistributionCommission = {
+  id: string;
+  order_id: string;
+  order_item_id: string;
+  account_id: string;
+  level: number;
+  ratio: number;
+  base_amount: number;
+  commission_amount: number;
+  status: string;
+  settle_at?: string;
+  invalid_reason: string;
+  created_at?: string;
+  order?: { id: string; order_no: string; status: string; pay_amount: number; paid_at: string };
+  item?: { id: string; title: string; sku_title: string; subtotal: number };
+};
+
+export type MallDistributionMonthBill = {
+  month: string;
+  order_count: number;
+  commission_total: number;
+  settled_total: number;
+  pending_total: number;
+  invalid_total: number;
+};
+
+export type MallDistributionMonthBillDetail = MallDistributionMonthBill & {
+  items: MallDistributionCommission[];
+};
+
+export type MallWithdrawConfig = {
+  enabled: boolean;
+  min_amount: number;
+  max_amount: number;
+  fee_rate: number;
+  daily_limit: number;
+  channels: string[];
+  sandbox_fail_channels: string[];
+};
+
+export type MallWithdrawAccount = {
+  id: string;
+  channel: string;
+  account_info: string;
+  is_default: boolean;
+  status: string;
+  created_at?: string;
 };
 
 export type ContentArticle = {
@@ -318,7 +728,13 @@ export type WithdrawRequest = {
   account_info: string;
   status: string;
   reviewer_note?: string;
+  payment_no?: string;
+  voucher_url?: string;
+  payout_attempts?: number;
+  last_error?: string;
+  withdraw_account_id?: string;
   created_at?: string;
+  paid_at?: string;
 };
 
 export type MallRefundRequest = {
@@ -331,6 +747,11 @@ export type MallRefundRequest = {
   reason: string;
   status: string;
   logistics_no?: string;
+  return_company_code?: string;
+  return_tracking_no?: string;
+  quantity?: number;
+  evidence_images?: string[];
+  reapplied_from?: string;
   operator_note?: string;
   created_at?: string;
 };

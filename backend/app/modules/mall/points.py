@@ -103,7 +103,17 @@ async def save_config(payload: dict[str, Any]) -> dict[str, Any]:
 
 async def _account(db, account_id: str, *, lock: bool = False) -> MallPointAccount:
     stmt = select(MallPointAccount).where(MallPointAccount.account_id == account_id)
-    account = await db.scalar(stmt.with_for_update() if lock else stmt)
+    if lock:
+        # 用 INSERT ... ON DUPLICATE KEY UPDATE 确保账户行存在后再加行锁：
+        # 对缺失行的 SELECT ... FOR UPDATE 会加间隙锁，并发创建不同账户时互相阻塞甚至死锁。
+        insert_stmt = mysql_insert(MallPointAccount).values(
+            id=gen_id("pact"), account_id=account_id, balance=0, total_earned=0
+        )
+        await db.execute(insert_stmt.on_duplicate_key_update(id=MallPointAccount.id))
+        account = await db.scalar(stmt.with_for_update())
+        if account is not None:
+            return account
+    account = await db.scalar(stmt)
     if account is None:
         account = MallPointAccount(account_id=account_id)
         db.add(account)

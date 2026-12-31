@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { Badge, Button, Card, Field, Input, Page, Spinner, Textarea } from "@salebot/ui";
+import { downloadFile } from "@salebot/api-client";
 import {
   adminMallApi,
   type MallMember,
@@ -157,8 +158,49 @@ function WithdrawPanel() {
     }
   }
 
+  async function startProcess(item: MallWithdrawRequest) {
+    setError("");
+    setNotice("");
+    try {
+      await adminMallApi.processWithdrawal(item.id, notes[item.id] ?? "");
+      setNotice("已开始出款处理");
+      await load();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "开始出款失败");
+    }
+  }
+
+  async function fail(item: MallWithdrawRequest) {
+    const reason = notes[item.id] || window.prompt("请输入出款失败原因") || "";
+    if (!reason) {
+      setError("标记失败必须填写原因");
+      return;
+    }
+    setError("");
+    setNotice("");
+    try {
+      await adminMallApi.failWithdrawal(item.id, reason);
+      setNotice("已标记出款失败并解冻余额");
+      await load();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "操作失败");
+    }
+  }
+
+  async function retry(item: MallWithdrawRequest) {
+    setError("");
+    setNotice("");
+    try {
+      await adminMallApi.retryWithdrawal(item.id, notes[item.id] ?? "");
+      setNotice("已重新冻结余额，可再次出款");
+      await load();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "重试失败");
+    }
+  }
+
   return (
-    <Card title="提现申请" actions={<Button variant="secondary" onClick={() => void load()}>刷新</Button>}>
+    <Card title="提现申请" actions={<span className="app-actions"><Button variant="secondary" onClick={() => void downloadFile("/admin/mall/withdrawals/export", "mall-withdrawals.csv")}>导出 CSV</Button><Button variant="secondary" onClick={() => void load()}>刷新</Button></span>}>
       {error ? <p className="app-error">{error}</p> : null}
       {notice ? <p className="app-success">{notice}</p> : null}
       {loading ? <Spinner /> : (
@@ -168,12 +210,16 @@ function WithdrawPanel() {
               <div className="app-list-main">
                 <strong>{item.withdraw_no} · ¥{item.amount.toFixed(2)}</strong>
                 <p className="app-muted">账号 {item.account_id} · 渠道 {item.channel} · 实际打款 ¥{item.actual_amount.toFixed(2)} · 手续费 ¥{item.fee_amount.toFixed(2)}</p>
-                <p className="app-small app-muted">收款信息：{item.account_info} · 状态 {item.status}</p>
+                <p className="app-small app-muted">收款信息：{item.account_info} · 状态 {({ pending: "待审核", approved: "待打款", processing: "出款中", paid: "已打款", failed: "出款失败", rejected: "已驳回", cancelled: "已取消" } as Record<string, string>)[item.status] ?? item.status}</p>
+                {item.payment_no ? <p className="app-small app-muted">出款流水：{item.payment_no} · 尝试 {item.payout_attempts ?? 0} 次</p> : null}
+                {item.last_error ? <p className="app-small app-error">最近失败原因：{item.last_error}</p> : null}
                 <Textarea rows={2} value={notes[item.id] ?? ""} onChange={(e) => setNotes((current) => ({ ...current, [item.id]: e.target.value }))} placeholder="审核/打款备注" />
               </div>
               <div className="app-actions">
                 {item.status === "pending" ? <><Button onClick={() => void review(item, "approve")}>通过</Button><Button variant="danger" onClick={() => void review(item, "reject")}>驳回</Button></> : null}
-                {item.status === "approved" ? <Button onClick={() => void pay(item)}>确认打款</Button> : null}
+                {item.status === "approved" ? <Button variant="secondary" onClick={() => void startProcess(item)}>开始出款</Button> : null}
+                {item.status === "approved" || item.status === "processing" ? <><Button onClick={() => void pay(item)}>确认打款</Button><Button variant="danger" onClick={() => void fail(item)}>标记失败</Button></> : null}
+                {item.status === "failed" ? <Button onClick={() => void retry(item)}>重试出款</Button> : null}
               </div>
             </div>
           ))}

@@ -45,6 +45,34 @@ export default function MallMemberPage() {
   const [templateId, setTemplateId] = useState("");
   const [payMethod, setPayMethod] = useState("mock");
   const [withdrawForm, setWithdrawForm] = useState({ amount: "", pay_password: "", channel: "manual", account_info: "" });
+  const [smsMobile, setSmsMobile] = useState("");
+  const [smsPurpose, setSmsPurpose] = useState("bind");
+  const [wxCode, setWxCode] = useState("");
+  const [wxBinding, setWxBinding] = useState<Record<string, any> | null>(null);
+
+  useEffect(() => {
+    mallApi.wechatBinding().then((data) => setWxBinding(data.binding)).catch(() => {});
+  }, []);
+
+  async function sendSms() {
+    setError(""); setNotice("");
+    try {
+      const res = await mallApi.sendSmsCode(smsPurpose, smsMobile || undefined);
+      setNotice(res.debug_code ? `验证码已发送（mock 调试码：${res.debug_code}，${res.expires_in} 秒有效）` : "验证码已发送");
+    } catch (err) { setError(errorText(err, "验证码发送失败")); }
+  }
+
+  async function bindWechat() {
+    setError(""); setNotice("");
+    try {
+      const res = await mallApi.bindWechatMini(wxCode);
+      setWxBinding(res); setWxCode(""); setNotice(res.mock ? "小程序账号已绑定（mock）" : "小程序账号已绑定");
+    } catch (err) { setError(errorText(err, "绑定失败")); }
+  }
+
+  async function unbindWechat() {
+    try { await mallApi.unbindWechatMini(); setWxBinding(null); setNotice("已解绑小程序账号"); } catch (err) { setError(errorText(err, "解绑失败")); }
+  }
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -299,6 +327,24 @@ export default function MallMemberPage() {
                   </div>
                 </div>
               )) : <Empty>暂无资产流水</Empty>}
+            </div>
+          </Card>
+
+          <Card title="短信验证码与微信绑定">
+            <div className="toolbar">
+              <Field label="短信用途">
+                <select className="sb-input" value={smsPurpose} onChange={(e) => setSmsPurpose(e.target.value)}>
+                  <option value="bind">绑定手机</option><option value="login">登录</option><option value="pay_password">支付密码</option><option value="withdraw">提现</option>
+                </select>
+              </Field>
+              <Field label="手机号（留空=账号绑定手机）"><Input value={smsMobile} onChange={(e) => setSmsMobile(e.target.value)} /></Field>
+              <Button variant="secondary" onClick={() => void sendSms()}>发送验证码</Button>
+            </div>
+            <div className="toolbar">
+              <Field label="小程序登录 code（mock 可用任意值）"><Input value={wxCode} onChange={(e) => setWxCode(e.target.value)} /></Field>
+              <Button onClick={() => void bindWechat()} disabled={!wxCode}>绑定小程序</Button>
+              {wxBinding ? <Button variant="secondary" onClick={() => void unbindWechat()}>解绑</Button> : null}
+              {wxBinding ? <Badge tone="green">已绑定 {wxBinding.openid}</Badge> : <Badge>未绑定</Badge>}
             </div>
           </Card>
         </>

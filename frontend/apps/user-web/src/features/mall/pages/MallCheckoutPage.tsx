@@ -22,6 +22,10 @@ export default function MallCheckoutPage() {
   const [items, setItems] = useState<CheckoutItem[]>([]);
   const [addresses, setAddresses] = useState<MallAddress[]>([]);
   const [addressId, setAddressId] = useState("");
+  const [deliveryType, setDeliveryType] = useState("express");
+  const [shopId, setShopId] = useState("");
+  const [shops, setShops] = useState<Array<{ id: string; name: string; address: string; phone: string; business_hours: string }>>([]);
+  const [selffetchEnabled, setSelffetchEnabled] = useState(false);
   const [showAddressModal, setShowAddressModal] = useState(false);
   const [addressForm, setAddressForm] = useState({ receiver_name: "", receiver_phone: "", region: "", detail: "", is_default: true });
   const [userCouponId, setUserCouponId] = useState("");
@@ -87,16 +91,25 @@ export default function MallCheckoutPage() {
 
   useEffect(() => {
     mallApi.points().then((data) => setPointsBalance(data.balance ?? 0)).catch(() => {});
+    mallApi.selffetchShops().then((data) => {
+      setSelffetchEnabled(Boolean(data.enabled));
+      setShops(data.items ?? []);
+      setShopId((prev) => prev || data.items?.[0]?.id || "");
+    }).catch(() => {});
   }, []);
 
   useEffect(() => {
     if (!items.length) return;
     let cancelled = false;
-    mallApi.previewCheckout(items.map((i) => ({ sku_id: i.sku_id, quantity: i.quantity })), userCouponId, usePoints ? pointsBalance : 0)
+    mallApi.previewCheckout(items.map((i) => ({ sku_id: i.sku_id, quantity: i.quantity })), userCouponId, usePoints ? pointsBalance : 0, {
+      address_id: addressId || undefined,
+      delivery_type: deliveryType,
+      selffetch_shop_id: deliveryType === "selffetch" ? shopId : undefined,
+    })
       .then((data) => { if (!cancelled) setPreview(data); })
       .catch((err) => { if (!cancelled) { setPreview(null); setError(errorText(err, "优惠试算失败")); } });
     return () => { cancelled = true; };
-  }, [items, userCouponId, usePoints, pointsBalance]);
+  }, [items, userCouponId, usePoints, pointsBalance, addressId, deliveryType, shopId]);
 
   async function recharge() {
     setRecharging(true);
@@ -139,6 +152,8 @@ export default function MallCheckoutPage() {
         user_coupon_id: userCouponId || undefined,
         points_to_use: usePoints ? pointsBalance : undefined,
         remark,
+        delivery_type: needsAddress || deliveryType === "selffetch" ? deliveryType : "virtual",
+        selffetch_shop_id: deliveryType === "selffetch" ? shopId : undefined,
       });
       const orderId = created.order?.id;
       if (!orderId) {
@@ -159,7 +174,9 @@ export default function MallCheckoutPage() {
   if (loading) return <Spinner label="正在加载结算信息…" />;
 
   const payAmount = preview?.pay_amount ?? items.reduce((sum, i) => sum + i.price * i.quantity, 0);
-  const needsAddress = preview?.items.some((i) => i.delivery_type === "physical") ?? true;
+  const needsPhysical = preview?.items.some((i) => i.delivery_type === "physical") ?? true;
+  const needsAddress = needsPhysical && deliveryType !== "selffetch";
+  const selectedShop = shops.find((shop) => shop.id === shopId);
 
   return (
     <div className="app-stack">
@@ -189,7 +206,26 @@ export default function MallCheckoutPage() {
             </div>
           </Card>
 
-          <Card title="收货信息" actions={<Button variant="secondary" onClick={() => setShowAddressModal(true)}>+ 新增地址</Button>}>
+          <Card title="配送方式">
+            {needsPhysical ? (
+              <div className="app-actions" style={{ flexWrap: "wrap" }}>
+                <Button type="button" variant={deliveryType === "express" ? "primary" : "secondary"} onClick={() => setDeliveryType("express")}>快递配送</Button>
+                {selffetchEnabled ? <Button type="button" variant={deliveryType === "selffetch" ? "primary" : "secondary"} onClick={() => setDeliveryType("selffetch")}>门店自提</Button> : null}
+                {!selffetchEnabled ? <span className="app-small app-muted">门店自提未开启，仅支持快递配送</span> : null}
+              </div>
+            ) : <span className="app-small app-muted">虚拟商品支付后自动完成，无需配送</span>}
+            {deliveryType === "selffetch" ? (
+              <Field label="自提门店">
+                <select className="sb-input" value={shopId} onChange={(e) => setShopId(e.target.value)}>
+                  <option value="">请选择自提门店</option>
+                  {shops.map((shop) => <option key={shop.id} value={shop.id}>{shop.name} · {shop.address}</option>)}
+                </select>
+                {selectedShop ? <p className="app-small app-muted">{selectedShop.address} · {selectedShop.business_hours || "营业时间以门店为准"} · {selectedShop.phone || "暂无电话"}</p> : null}
+              </Field>
+            ) : null}
+          </Card>
+
+          {deliveryType !== "selffetch" ? (<Card title="收货信息" actions={<Button variant="secondary" onClick={() => setShowAddressModal(true)}>+ 新增地址</Button>}>
             {addresses.length ? (
               <div className="mall-address-grid">
                 {addresses.map((addr) => (
@@ -212,7 +248,7 @@ export default function MallCheckoutPage() {
             <Field label="订单备注">
               <Textarea value={remark} onChange={(e) => setRemark(e.target.value)} placeholder="选填：配送时间、特殊要求等" />
             </Field>
-          </Card>
+          </Card>) : null}
 
           <Card title="优惠与支付">
             <div className="app-stack">
@@ -241,6 +277,7 @@ export default function MallCheckoutPage() {
                 <div><span>商品总额</span><span>¥{(preview?.total_amount ?? payAmount).toFixed(2)}</span></div>
                 <div><span>优惠券抵扣</span><span style={{ color: "#16a34a" }}>- ¥{Math.max((preview?.discount_amount ?? 0) - (preview?.points_discount ?? 0), 0).toFixed(2)}</span></div>
                 {(preview?.points_discount ?? 0) > 0 ? <div><span>积分抵扣（{preview?.points_use} 分）</span><span style={{ color: "#16a34a" }}>- ¥{(preview?.points_discount ?? 0).toFixed(2)}</span></div> : null}
+                <div><span>运费{preview?.shipping_details?.length ? `（${preview.shipping_details.map((d) => `${d.template_name}:${d.reason}`).join("；")}）` : ""}</span><span>¥{(preview?.shipping_fee ?? 0).toFixed(2)}</span></div>
                 <div className="mall-price-final"><strong>实付金额</strong><strong>¥{payAmount.toFixed(2)}</strong></div>
               </div>
               <div className="app-actions">
@@ -257,7 +294,7 @@ export default function MallCheckoutPage() {
               </div>
               <div className="app-actions">
                 <Button type="button" variant="secondary" onClick={() => navigate(buyNow ? "/mall" : "/mall/cart")}>返回</Button>
-                <Button type="button" disabled={submitting || (needsAddress && !addressId)} onClick={() => void submit()}>
+                <Button type="button" disabled={submitting || (needsAddress && !addressId) || (deliveryType === "selffetch" && !shopId)} onClick={() => void submit()}>
                   {submitting ? "提交中…" : `提交并支付 ¥${payAmount.toFixed(2)}`}
                 </Button>
               </div>

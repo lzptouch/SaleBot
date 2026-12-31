@@ -47,6 +47,17 @@ async def main() -> None:
                 await pool_service.set_presence(account.id, "online")
     async with SessionLocal() as db:
         from app.bootstrap.models import MallBanner, MallCategory, MallRecommend, SystemNotice
+        from app.modules.mall.models import MallPolicy
+
+        # 默认商城政策（幂等；后台可继续编辑）
+        for ptype, title, content in (
+            ("service", "服务条款", "欢迎使用 SaleBot 优选商城。下单即表示您同意按商品页面与订单约定履行交易；会员、积分、优惠券等权益以页面展示规则为准。"),
+            ("privacy", "隐私政策", "我们仅在提供订单履约、售后与客服服务所必需的范围内使用您的账号、联系方式与收货信息，并采用加密与最小化留存措施保护数据。"),
+            ("after_sale", "售后政策", "支持符合条件的商品 7 天无理由退货退款（定制与虚拟商品除外）；售后请在订单详情提交申请，退货商品验收后按原支付渠道退回。"),
+        ):
+            if not await db.scalar(select(MallPolicy).where(MallPolicy.type == ptype)):
+                db.add(MallPolicy(type=ptype, title=title, content=content, status="on"))
+        await db.flush()
 
         products = list(
             (

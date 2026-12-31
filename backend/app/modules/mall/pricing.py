@@ -28,6 +28,18 @@ def _eligible_subtotal(resolved: list[dict[str, Any]], coupon: MallCoupon) -> De
     scope_ids = set(coupon.scope_ids or [])
     if scope_type == "all" or not scope_ids:
         return money_sum([entry["subtotal"] for entry in resolved])
+    total = money_sum([entry["subtotal"] for entry in resolved])
+    if scope_type == "exclude":
+        excluded = money_sum(
+            [
+                entry["subtotal"]
+                for entry in resolved
+                if entry["product"].id in scope_ids
+                or entry["product"].category_id in scope_ids
+                or entry["product"].category in scope_ids
+            ]
+        )
+        return max(ZERO, total - excluded)
     eligible: list[Decimal] = []
     for entry in resolved:
         product = entry["product"]

@@ -139,14 +139,14 @@ test("管理端商城：商品编辑 → 规格增删改 → 删除草稿商品"
   await expectText(page, "已新增");
   await expectText(page, "新规格");
 
-  await page.locator(".sb-table").last().getByRole("button", { name: "编辑", exact: true }).last().click();
+  await page.locator("tr", { hasText: "新规格" }).getByRole("button", { name: "编辑", exact: true }).click();
   await expectText(page, `编辑规格 · ${skuCode}`);
   const skuModal = page.locator(".sb-modal");
   await skuModal.locator(".sb-field").filter({ hasText: "单价" }).locator("input").fill("55.00");
   await clickButton(page, "保存修改");
   await expectText(page, "已更新");
 
-  await page.locator(".sb-table").last().getByRole("button", { name: "删除", exact: true }).last().click();
+  await page.locator("tr", { hasText: "新规格" }).getByRole("button", { name: "删除", exact: true }).click();
   await expectText(page, "已删除");
 
   await clickButton(page, "删除商品");

@@ -16,7 +16,7 @@ from sqlalchemy import select, update
 from sqlalchemy.exc import IntegrityError
 
 from app.bootstrap.models import CartItem, Order, OrderItem, Product
-from app.modules.mall import catalog, member, notify, pricing, promotion, states, wallet
+from app.modules.mall import catalog, marketing, member, notify, pricing, promotion, states, wallet
 from app.modules.mall import points as points_engine
 from app.modules.mall import settings as mall_settings
 from app.modules.mall.models import AccountBalance, MallAddress, MallUserCoupon, Payment, ProductSku
@@ -89,13 +89,19 @@ async def create_order(
     user_coupon_id: str = "",
     address_id: str = "",
     points_to_use: int = 0,
+    order_source: str = "h5",
+    delivery_type: str = "",
+    selffetch_shop_id: str = "",
 ) -> dict[str, Any]:
     """创建订单：单事务内完成计价 → 扣库存 → 锁券 → 写订单 → 写明细。
 
     幂等键为 `account_id:request_id`，命中已存在订单直接返回，不重复扣库存。
+    阶段 5：支持运费快照、自提门店（不要求收货地址）与订单类型/来源投影。
     """
     if not raw_items:
         raise DomainError("VALIDATION_ERROR", "订单必须包含至少一件商品", 422)
+    if delivery_type == "selffetch":
+        await mall_settings.ensure_feature("selffetch", "自提功能未开启")
     idempotency_key = f"{account_id}:{request_id}" if request_id else None
 
     async with SessionLocal() as db:
@@ -119,6 +125,18 @@ async def create_order(
                 receiver_address = receiver_address or f"{address.region}{address.detail}"
 
             resolved = await _resolve_items(db, account_id, raw_items)
+            has_physical = any(entry["product"].delivery_type == states.DELIVERY_PHYSICAL for entry in resolved)
+            chosen_delivery = delivery_type or ("express" if has_physical else "virtual")
+            if chosen_delivery not in {"express", "selffetch", "virtual"}:
+                raise DomainError("VALIDATION_ERROR", "配送方式只能是 express / selffetch / virtual", 422)
+            if chosen_delivery == "selffetch":
+                if not has_physical or any(entry["product"].delivery_type != states.DELIVERY_PHYSICAL for entry in resolved):
+                    raise DomainError("VALIDATION_ERROR", "自提订单仅支持实物商品", 422)
+                from app.modules.mall.models import MallSelffetchShop
+
+                shop = await db.get(MallSelffetchShop, selffetch_shop_id) if selffetch_shop_id else None
+                if not shop or shop.status != "on":
+                    raise DomainError("MALL_SELFFETCH_SHOP_NOT_FOUND", "请选择可用的自提门店", 422)
 
             # 逐项条件扣库存：单条 UPDATE 内完成判断与扣减
             for entry in resolved:
@@ -157,12 +175,16 @@ async def create_order(
 
             quote = await pricing.quote_order(db, account_id, resolved, user_coupon_id=user_coupon_id)
             points_use, points_discount = await _redeem_points(account_id, quote["total_amount"], points_to_use)
-            needs_address = any(entry["product"].delivery_type == states.DELIVERY_PHYSICAL for entry in resolved)
+            needs_address = has_physical and chosen_delivery == "express"
             if needs_address and not (receiver_name and receiver_phone and receiver_address):
                 raise DomainError("VALIDATION_ERROR", "实物商品必须填写收货人、手机号与收货地址", 422)
+            from app.modules.mall import fulfillment, pickup
+
+            freight = await fulfillment.calc_shipping_fee(db, resolved, receiver_address=receiver_address, delivery_type=chosen_delivery)
+            shipping_fee = money(freight["fee"])
 
             now = utcnow()
-            pay_amount = money(quote["total_amount"] - quote["discount_amount"] - points_discount)
+            pay_amount = money(quote["total_amount"] - quote["discount_amount"] - points_discount + shipping_fee)
             pay_amount = max(pay_amount, Decimal("0.01"))
             order = Order(
                 order_no=gen_order_no(),
@@ -186,9 +208,19 @@ async def create_order(
                 remark=remark[:255],
                 user_coupon_id=user_coupon_id or "",
                 address_id=address_id or "",
+                order_type=source if source in {"seckill", "team", "bargain"} else "normal",
+                order_source=order_source if order_source in {"h5", "mini", "app", "pc", "admin"} else "h5",
+                delivery_type=chosen_delivery,
+                selffetch_shop_id=selffetch_shop_id if chosen_delivery == "selffetch" else "",
+                verification_code=pickup.generate_verification_code() if chosen_delivery == "selffetch" else "",
+                verification_status="pending" if chosen_delivery == "selffetch" else "none",
+                shipping_fee=shipping_fee,
+                shipping_status="none",
+                refund_status="none",
             )
             db.add(order)
             await db.flush()
+            fulfillment.add_order_log(db, order.id, "created", "创建订单", actor_id=account_id, actor_role="user", detail={"order_type": order.order_type, "delivery_type": order.delivery_type, "shipping_fee": float(shipping_fee)})
 
             if user_coupon_id:
                 locked = await db.execute(
@@ -258,6 +290,25 @@ async def _after_payment(account_id: str, order_id: str, payment_data: dict[str,
         )
     except Exception as exc:  # noqa: BLE001
         get_logger("mall.checkout").warning("growth reward failed order=%s: %s", order_id, exc)
+    try:
+        await marketing.reward_order(account_id, order_id)
+    except Exception as exc:  # noqa: BLE001 —— 下单奖励失败不影响已完成的支付
+        get_logger("mall.checkout").warning("marketing order reward failed order=%s: %s", order_id, exc)
+    try:
+        from app.modules.mall import distribution
+
+        await distribution.generate_for_order(order_id)
+    except Exception as exc:  # noqa: BLE001 —— 分佣生成失败不阻断支付，后台任务可补生成
+        get_logger("mall.checkout").warning("distribution commission failed order=%s: %s", order_id, exc)
+
+
+async def _settle_activity_paid(db, order: Order) -> dict[str, Any] | None:
+    """支付事务内的活动钩子：拼团标记参团/尝试成团（与支付同事务）。"""
+    if order.source != "team":
+        return None
+    from app.modules.mall import team
+
+    return await team.settle_paid_order(db, order)
 
 
 async def pay_order(
@@ -364,12 +415,22 @@ async def pay_order(
                     .values(status="used", used_at=utcnow())
                 )
 
+            if order.delivery_type == "selffetch":
+                order.verification_status = "pending"
+            from app.modules.mall import fulfillment
+
+            fulfillment.add_order_log(db, order.id, "paid", f"订单支付成功：{method}", actor_id=account_id, actor_role="user", detail={"method": method, "amount": float(amount)})
             await db.flush()
             order_data = model_dict(order)
             order_data["status_label"] = states.ORDER_STATUS_LABELS.get(order.status, order.status)
             payment_data = model_dict(payment)
+            activity_info = await _settle_activity_paid(db, order)
 
     await _after_payment(account_id, order_id, payment_data)
+    if activity_info:
+        from app.modules.mall import team
+
+        await team.after_order_paid(activity_info)
 
     await notify.notify_order_event(order_data, "order_paid")
     return {"order": order_data, "payment": payment_data, "idempotent": False}
@@ -420,12 +481,20 @@ async def settle_gateway_callback(
                     .where(MallUserCoupon.id == order.user_coupon_id, MallUserCoupon.status == "locked")
                     .values(status="used", used_at=utcnow())
                 )
+            from app.modules.mall import fulfillment
+
+            fulfillment.add_order_log(db, order.id, "paid", f"订单支付成功：{method}", actor_role="system", detail={"method": method, "amount": float(payment.amount or 0)})
             await db.flush()
             order_data = model_dict(order)
             order_data["status_label"] = states.ORDER_STATUS_LABELS.get(order.status, order.status)
             payment_data = model_dict(payment)
+            activity_info = await _settle_activity_paid(db, order)
 
     await _after_payment(order.account_id, order.id, payment_data)
+    if activity_info:
+        from app.modules.mall import team
+
+        await team.after_order_paid(activity_info)
     await notify.notify_order_event(order_data, "order_paid")
     return {"order": order_data, "payment": payment_data, "idempotent": False}
 
@@ -446,6 +515,10 @@ async def cancel_order(account_id: str, order_id: str, reason: str = "用户取�
             order.cancel_reason = reason[:255]
             await _restore_stock(db, order.id)
             await _release_coupon(db, order.user_coupon_id)
+            await _after_order_cancelled(db, order)
+            from app.modules.mall import fulfillment
+
+            fulfillment.add_order_log(db, order.id, "cancelled", f"取消订单：{reason}"[:255], actor_id=account_id, actor_role="user" if account_id else "admin", detail={"reason": reason})
             await db.flush()
             order_data = model_dict(order)
 
@@ -464,21 +537,57 @@ async def _release_coupon(db, user_coupon_id: str) -> None:
     )
 
 
+async def _after_order_cancelled(db, order: Order) -> None:
+    """取消/超时后释放活动占位（拼团席位、砍价下单占位）。"""
+    if order.source == "team":
+        from app.modules.mall import team
+
+        await team.on_order_cancelled(db, order)
+    elif order.source == "bargain":
+        from app.modules.mall import bargain
+
+        await bargain.on_order_cancelled(db, order)
+
+
 async def preview_checkout(
     account_id: str,
     raw_items: list[dict[str, Any]],
     *,
     user_coupon_id: str = "",
     points_to_use: int = 0,
+    address_id: str = "",
+    receiver_address: str = "",
+    delivery_type: str = "",
+    selffetch_shop_id: str = "",
 ) -> dict[str, Any]:
-    """结算试算：返回商品清单、金额明细与当前可用优惠券列表。"""
+    """结算试算：返回商品清单、金额明细、运费与当前可用优惠券列表。"""
     if not raw_items:
         raise DomainError("VALIDATION_ERROR", "请至少选择一件商品", 422)
+    if delivery_type == "selffetch":
+        await mall_settings.ensure_feature("selffetch", "自提功能未开启")
     async with SessionLocal() as db:
         resolved = await _resolve_items(db, account_id, raw_items)
+        has_physical = any(entry["product"].delivery_type == states.DELIVERY_PHYSICAL for entry in resolved)
+        chosen_delivery = delivery_type or ("express" if has_physical else "virtual")
+        if chosen_delivery == "selffetch":
+            from app.modules.mall.models import MallSelffetchShop
+
+            shop = await db.get(MallSelffetchShop, selffetch_shop_id) if selffetch_shop_id else None
+            if not shop or shop.status != "on":
+                raise DomainError("MALL_SELFFETCH_SHOP_NOT_FOUND", "请选择可用的自提门店", 422)
+        if address_id:
+            from app.modules.mall.models import MallAddress
+
+            address = await db.get(MallAddress, address_id)
+            if address and address.account_id == account_id:
+                receiver_address = receiver_address or f"{address.region}{address.detail}"
+        from app.modules.mall import fulfillment
+
+        freight = await fulfillment.calc_shipping_fee(db, resolved, receiver_address=receiver_address, delivery_type=chosen_delivery)
+        shipping_fee = money(freight["fee"])
         quote = await pricing.quote_order(db, account_id, resolved, user_coupon_id=user_coupon_id)
         points_use, points_discount = await _redeem_points(account_id, quote["total_amount"], points_to_use)
-        pay_amount = max(money(quote["total_amount"] - quote["discount_amount"] - points_discount), Decimal("0.01"))
+        pay_amount = max(money(quote["total_amount"] - quote["discount_amount"] - points_discount + shipping_fee), Decimal("0.01"))
         points_info = await points_engine.get_account(account_id)
         available = await promotion.list_my_coupons(account_id, status="unused")
         return {
@@ -497,6 +606,10 @@ async def preview_checkout(
                 for entry in resolved
             ],
             "total_amount": float(quote["total_amount"]),
+            "shipping_fee": float(shipping_fee),
+            "shipping_details": freight["details"],
+            "delivery_type": chosen_delivery,
+            "selffetch_shop_id": selffetch_shop_id if chosen_delivery == "selffetch" else "",
             "discount_amount": float(money(quote["discount_amount"] + points_discount)),
             "member_discount": float(quote["member_discount"]),
             "coupon_discount": float(quote["coupon_discount"]),
@@ -531,6 +644,10 @@ async def _restore_stock(db, order_id: str) -> None:
 
         await seckill._restore_activity_stock(db, order)
         return
+    if order and order.source == "team":
+        from app.modules.mall import team
+
+        await team.restore_activity_stock(db, order)
     rows = (await db.execute(select(OrderItem).where(OrderItem.order_id == order_id))).scalars().all()
     for row in rows:
         if row.sku_id:

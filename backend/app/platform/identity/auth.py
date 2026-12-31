@@ -34,6 +34,11 @@ ROLE_PERMISSIONS: dict[str, set[str]] = {
         "mall:coupon.read", "mall:coupon.claim", "mall:address.read", "mall:address.write",
         "mall:review.write", "mall:favorite.write", "mall:refund.write",
         "mall:member.read", "mall:member.write", "mall:withdraw.write",
+        "mall:team.read", "mall:team.join", "mall:bargain.read", "mall:bargain.write",
+        "mall:sign.read", "mall:sign.write", "mall:luckdraw.read", "mall:luckdraw.use",
+        "mall:marketing.read",
+        "mall:distribution.read", "mall:distribution.write", "mall:withdraw.read",
+        "mall:selffetch.read", "mall:sms.send", "mall:wechat.bind",
     },
     "agent": {
         "account:self.read", "account:self.write", "service:queue.read",
@@ -42,6 +47,7 @@ ROLE_PERMISSIONS: dict[str, set[str]] = {
         "sales:handoff.read", "sales:handoff.write", "ticket:read", "ticket:update", "ticket:create",
         "csat:read", "product:read", "notice:read",
         "mall:product.read", "mall:order.read.all",
+        "mall:selffetch.read", "mall:selffetch.verify",
     },
     "reviewer": {
         "account:self.read", "account:self.write", "candidate:read", "candidate:claim",

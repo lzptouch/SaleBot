@@ -446,6 +446,11 @@ async def save_activity_area(payload: dict[str, Any], area_id: str = "") -> dict
             row.ends_at = ends_at
             row.status = str(payload.get("status") or row.status or "on")
             row.sort_order = int(payload.get("sort_order", row.sort_order or 0))
+            if "config" in payload:
+                config = payload.get("config")
+                if config is not None and not isinstance(config, dict):
+                    raise DomainError("VALIDATION_ERROR", "活动专区 config 必须为对象", 422)
+                row.config = config
             await db.flush()
             if "product_ids" in payload:
                 product_ids = payload.get("product_ids")
@@ -480,6 +485,59 @@ async def delete_activity_area(area_id: str) -> dict[str, Any]:
             await db.execute(delete(MallActivityAreaItem).where(MallActivityAreaItem.area_id == area_id))
             await db.delete(row)
             return {"id": area_id, "deleted": True}
+
+
+async def get_activity_area(area_id: str) -> dict[str, Any]:
+    """用户端活动专区详情：专区商品 + 配置的优惠券 + 接入的营销活动。"""
+    from app.modules.mall import bargain, seckill, team
+    from app.modules.mall.models import MallCoupon
+
+    areas = await list_activity_areas()
+    data = next((item for item in areas if item["id"] == area_id), None)
+    if data is None or not data.get("active"):
+        raise DomainError("MALL_ACTIVITY_AREA_NOT_FOUND", "活动专区不存在或未生效", 404)
+    config = data.get("config") or {}
+    now = utcnow()
+    coupons: list[dict[str, Any]] = []
+    async with SessionLocal() as db:
+        for coupon_id in config.get("coupon_ids") or []:
+            coupon = await db.get(MallCoupon, coupon_id)
+            if not coupon or coupon.status != "on":
+                continue
+            if not _in_window(coupon.starts_at, coupon.ends_at, now):
+                continue
+            coupons.append(
+                {
+                    "id": coupon.id,
+                    "title": coupon.title,
+                    "type": coupon.type,
+                    "threshold_amount": float(coupon.threshold_amount or 0),
+                    "discount_amount": float(coupon.discount_amount or 0),
+                    "discount_rate": float(coupon.discount_rate or 1),
+                    "get_type": coupon.get_type,
+                }
+            )
+    marketing_items: list[dict[str, Any]] = []
+    for ref in config.get("marketing") or []:
+        if not isinstance(ref, dict):
+            continue
+        kind = str(ref.get("type") or "")
+        ref_id = str(ref.get("id") or "")
+        try:
+            if kind == "team":
+                marketing_items.append({"type": "team", "item": await team.get_activity(ref_id)})
+            elif kind == "bargain":
+                marketing_items.append({"type": "bargain", "item": await bargain.get_bargain(ref_id)})
+            elif kind == "seckill":
+                sessions = await seckill.list_sessions()
+                found = next((s for s in sessions["items"] if s["id"] == ref_id), None)
+                if found:
+                    marketing_items.append({"type": "seckill", "item": found})
+        except DomainError:
+            continue
+    data["coupons"] = coupons
+    data["marketing_items"] = marketing_items
+    return data
 
 
 # ---------- 热搜 ----------
@@ -738,6 +796,7 @@ __all__ = [
     "DECORATION_ITEM_TYPES",
     "POLICY_TYPES",
     "delete_activity_area",
+    "get_activity_area",
     "delete_ad",
     "delete_ad_position",
     "delete_article",

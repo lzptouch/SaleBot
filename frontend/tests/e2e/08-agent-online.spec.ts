@@ -23,6 +23,14 @@ test("客服端：双心跳保持在线，WS 徽标已连接且用户转人工�
     await userPage.getByRole("button", { name: "转人工", exact: true }).click();
     await expect(userPage.getByText("已进入人工客服队列")).toBeVisible();
 
+    // 实时分配弹窗会遮住工作台导航；出现时先接单关闭弹窗（顺带验证实时到达）。
+    // 弹窗的可访问名称是「新分配会话」，按内容文本定位标题「新会话等待接单」
+    const assignDialog = agentPage.getByRole("dialog").filter({ hasText: "新会话等待接单" });
+    if (await assignDialog.waitFor({ state: "visible", timeout: 8000 }).then(() => true).catch(() => false)) {
+      await assignDialog.getByRole("button", { name: "接单", exact: true }).click();
+      await expect(assignDialog).toBeHidden();
+    }
+
     await nav(agentPage, "工作台");
     await expect(agentPage.getByText("实时已连接")).toBeVisible();
     await agentPage.reload();

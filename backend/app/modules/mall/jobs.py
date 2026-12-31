@@ -11,8 +11,8 @@ from typing import Any
 from sqlalchemy import select
 
 from app.bootstrap.models import Order
-from app.modules.mall import notify, states
-from app.modules.mall.checkout import _release_coupon, _restore_stock
+from app.modules.mall import notify, promotion, states
+from app.modules.mall.checkout import _after_order_cancelled, _release_coupon, _restore_stock
 from app.shared.db import SessionLocal, utcnow
 
 PENDING_STALE_HOURS = 1
@@ -42,11 +42,80 @@ async def expire_unpaid_orders() -> dict[str, Any]:
             order.cancel_reason = "支付超时自动取消"
             await _restore_stock(db, order.id)
             await _release_coupon(db, order.user_coupon_id)
+            await _after_order_cancelled(db, order)
             await notify.notify_order_event(order, "order_cancelled", reason="支付超时自动取消")
             expired += 1
             restored += 1
         await db.commit()
     return {"expired": expired, "stock_restored": restored}
+
+
+async def expire_marketing_activities() -> dict[str, Any]:
+    """营销过期补偿：拼团过期失败退款、砍价过期关闭、用户券过期。各步内部幂等。"""
+    from app.modules.mall import bargain, team
+
+    result: dict[str, Any] = {}
+    result["team"] = await team.expire_founds()
+    result["bargain"] = await bargain.expire_launches()
+    result["coupon"] = await promotion.expire_coupons()
+    return result
+
+
+async def run_distribution_jobs() -> dict[str, Any]:
+    """阶段 4 分销补偿：补生成支付订单佣金 + 条件满足的待结算佣金入账。"""
+    from app.modules.mall import distribution
+
+    settled = await distribution.settle_pending()
+    generated = await distribution.reconcile_recent_orders()
+    return {"settle": settled, "reconcile": generated}
+
+
+async def run_fulfillment_jobs() -> dict[str, Any]:
+    """阶段 5 补偿：自动确认收货、失败退款重试、小程序发货信息同步。"""
+    from app.modules.mall import after_sale, fulfillment
+
+    result: dict[str, Any] = {}
+    result["auto_complete"] = await fulfillment.auto_complete_orders()
+    result["refunds"] = await after_sale.retry_pending_refunds()
+    result["wechat_ship"] = await sync_wechat_shipping()
+    return result
+
+
+async def sync_wechat_shipping() -> dict[str, Any]:
+    """小程序发货信息同步（默认关闭；按订单幂等，失败记录日志不重试主链路）。"""
+    from app.modules.mall import settings as mall_settings
+    from app.modules.mall import wechat
+    from app.modules.mall.models import MallNotifyLog
+
+    if not await mall_settings.feature_enabled("wechat_ship_sync"):
+        return {"skipped": "feature_disabled", "synced": 0}
+    cfg = await mall_settings.get_group_settings("wechat")
+    if not cfg["values"].get("mnp.ship_sync_enabled"):
+        return {"skipped": "disabled", "synced": 0}
+    synced = failed = 0
+    async with SessionLocal() as db:
+        orders = (
+            await db.execute(
+                select(Order).where(Order.status == states.ORDER_SHIPPED, Order.deleted_at.is_(None), Order.logistics_no != "").order_by(Order.shipped_at.desc()).limit(50)
+            )
+        ).scalars().all()
+    for order in orders:
+        key = f"wechat_ship:{order.id}"
+        async with SessionLocal() as db:
+            existing = await db.scalar(select(MallNotifyLog.id).where(MallNotifyLog.idempotency_key == key))
+        if existing:
+            continue
+        try:
+            result = await wechat.sync_shipping_info(order)
+            status, error, msg_id = "sent", "", str(result.get("provider_msg_id") or "")
+            synced += 1
+        except Exception as exc:  # noqa: BLE001
+            status, error, msg_id = "failed", str(exc)[:255], ""
+            failed += 1
+        async with SessionLocal() as db:
+            async with db.begin():
+                db.add(MallNotifyLog(scene="wechat_ship_sync", channel="wechat_ship", account_id=order.account_id, target=f"wechat:{order.account_id}", title="发货信息同步", content=f"订单 {order.order_no} 发货信息同步", status=status, provider_msg_id=msg_id, error=error, idempotency_key=key))
+    return {"synced": synced, "failed": failed}
 
 
 async def reconcile_pending_payments() -> dict[str, Any]:

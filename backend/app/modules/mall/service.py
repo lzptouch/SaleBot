@@ -171,28 +171,72 @@ async def list_orders(
     page: int = 1,
     page_size: int = 20,
     admin_view: bool = False,
+    order_type: str = "",
+    order_source: str = "",
+    filter_account_id: str = "",
+    keyword: str = "",
+    start_date: str = "",
+    end_date: str = "",
+    shipping_status: str = "",
+    include_deleted: bool = False,
 ) -> dict[str, Any]:
-    """订单列表：用户视角只看自己的订单，管理端可看全部。"""
+    """订单列表：用户视角只看自己的订单，管理端可看全部；支持阶段 5 筛选与软删过滤。"""
+    from datetime import datetime, timedelta
+
+    from sqlalchemy import or_
+
     page = max(1, page)
-    page_size = max(1, min(page_size, 50))
+    page_size = max(1, min(page_size, 100))
     async with SessionLocal() as db:
         stmt = select(Order)
         if not admin_view:
-            stmt = stmt.where(Order.account_id == account_id)
+            stmt = stmt.where(Order.account_id == account_id, Order.deleted_at.is_(None))
+        elif not include_deleted:
+            stmt = stmt.where(Order.deleted_at.is_(None))
+        if filter_account_id:
+            stmt = stmt.where(Order.account_id == filter_account_id)
         if status:
             stmt = stmt.where(Order.status == status)
+        if order_type:
+            stmt = stmt.where(Order.order_type == order_type)
+        if order_source:
+            stmt = stmt.where(Order.order_source == order_source)
+        if shipping_status:
+            stmt = stmt.where(Order.shipping_status == shipping_status)
+        if keyword:
+            kw = f"%{keyword.strip()}%"
+            stmt = stmt.where(or_(Order.order_no.like(kw), Order.receiver_name.like(kw), Order.receiver_phone.like(kw), Order.logistics_no.like(kw)))
+        for field_name, bound, is_end in (("start_date", start_date, False), ("end_date", end_date, True)):
+            if bound:
+                try:
+                    parsed = datetime.fromisoformat(str(bound))
+                except ValueError:
+                    raise DomainError("VALIDATION_ERROR", f"{field_name} 日期格式应为 YYYY-MM-DD", 422) from None
+                if len(str(bound)) == 10:
+                    parsed = parsed + (timedelta(days=1) if is_end else timedelta(0))
+                stmt = stmt.where(Order.created_at < parsed if is_end else Order.created_at >= parsed)
         total = await db.scalar(select(func.count()).select_from(stmt.subquery()))
         rows = (
             await db.execute(
                 stmt.order_by(Order.created_at.desc()).offset((page - 1) * page_size).limit(page_size)
             )
         ).scalars().all()
+        company_map = {}
+        try:
+            from app.modules.mall.models import MallExpressCompany
+
+            company_map = {c.code: c.name for c in (await db.execute(select(MallExpressCompany))).scalars().all()}
+        except Exception:  # noqa: BLE001
+            company_map = {}
         items = []
         for row in rows:
             data = model_dict(row)
             data["total_amount"] = float(row.total_amount or 0)
             data["pay_amount"] = float(row.pay_amount or 0)
+            data["shipping_fee"] = float(row.shipping_fee or 0)
+            data["refunded_amount"] = float(row.refunded_amount or 0)
             data["status_label"] = states.ORDER_STATUS_LABELS.get(row.status, row.status)
+            data["_company_name"] = company_map.get((row.logistics_company if hasattr(row, "logistics_company") else ""), "")
             items.append(data)
         return {"items": items, "total": int(total or 0), "page": page, "page_size": page_size}
 
@@ -207,6 +251,8 @@ async def get_order_detail(order_id: str, account_id: str = "", admin_view: bool
         data = model_dict(order)
         data["total_amount"] = float(order.total_amount or 0)
         data["pay_amount"] = float(order.pay_amount or 0)
+        data["shipping_fee"] = float(order.shipping_fee or 0)
+        data["refunded_amount"] = float(order.refunded_amount or 0)
         data["status_label"] = states.ORDER_STATUS_LABELS.get(order.status, order.status)
         data["items"] = [
             {
@@ -216,25 +262,31 @@ async def get_order_detail(order_id: str, account_id: str = "", admin_view: bool
             }
             for row in rows
         ]
-        return data
+    from app.modules.mall import fulfillment
+
+    try:
+        data.update(await fulfillment.get_order_fulfillment_extras(order.id, user_view=not admin_view))
+    except Exception:  # noqa: BLE001 - 日志/发货单读取失败不影响订单主详情
+        data.setdefault("logs", [])
+    return data
 
 
-async def ship_order(order_id: str, logistics_no: str = "") -> dict[str, Any]:
-    """发货：写物流单号与发货时间，并向用户推送发货通知。"""
-    async with SessionLocal() as db:
-        async with db.begin():
-            order = await db.get(Order, order_id)
-            if not order:
-                raise DomainError("MALL_ORDER_NOT_FOUND", "订单不存在", 404)
-            states.assert_transition(order.status, states.ORDER_SHIPPED)
-            order.status = states.ORDER_SHIPPED
-            order.shipped_at = utcnow()
-            order.logistics_no = logistics_no[:64]
-            await db.flush()
-            order_data = model_dict(order)
+async def ship_order(
+    order_id: str,
+    logistics_no: str = "",
+    *,
+    company_code: str = "",
+    tracking_no: str = "",
+    actor_id: str = "",
+    actor_role: str = "admin",
+) -> dict[str, Any]:
+    """发货：委托 fulfillment 写发货单/日志/兼容物流单号，并推送通知。"""
+    from app.modules.mall import fulfillment
 
-    await notify.notify_order_event(order_data, "order_shipped")
-    return {"order": order_data}
+    return await fulfillment.ship_order(
+        order_id, logistics_no, company_code=company_code, tracking_no=tracking_no,
+        actor_id=actor_id, actor_role=actor_role,
+    )
 
 
 async def confirm_order(order_id: str, account_id: str) -> dict[str, Any]:
@@ -247,12 +299,24 @@ async def confirm_order(order_id: str, account_id: str) -> dict[str, Any]:
             states.assert_transition(order.status, states.ORDER_COMPLETED)
             order.status = states.ORDER_COMPLETED
             order.completed_at = utcnow()
+            order.shipping_status = "delivered"
+            from app.modules.mall import fulfillment
+
+            fulfillment.add_order_log(db, order.id, "completed", "用户确认收货", actor_id=account_id, actor_role="user")
             await db.flush()
             order_data = model_dict(order)
             # W3-1：复购唤醒事件与订单完成同事务发布（延迟 30 天投递，dedup 按订单）
             from app.modules.mall import remind
 
             await remind.publish_repurchase_remind(db, order)
+    try:
+        from app.modules.mall import distribution
+
+        await distribution.settle_pending()
+    except Exception as exc:  # noqa: BLE001 —— 结算失败由后台任务补偿，不影响确认收货
+        import logging
+
+        logging.getLogger("mall.service").warning("distribution settle after confirm failed: %s", exc)
     return {"order": order_data}
 
 
@@ -271,7 +335,11 @@ async def refund_order(order_id: str, reason: str = "") -> dict[str, Any]:
             states.assert_transition(order.status, states.ORDER_REFUNDED)
             was_shipped = order.status == states.ORDER_SHIPPED
             order.status = states.ORDER_REFUNDED
+            order.refund_status = "full"
             order.cancel_reason = reason[:255]
+            from app.modules.mall import fulfillment
+
+            fulfillment.add_order_log(db, order.id, "refunded", f"管理员整单退款：{reason}"[:255], actor_role="admin", detail={"refund_amount": float(order.pay_amount or 0)})
             if not was_shipped:
                 await _restore_stock(db, order.id)
 
@@ -564,10 +632,20 @@ async def _stats_enhanced(db, category_id: str = "") -> dict[str, Any]:
             .order_by(cast(Order.paid_at, Date))
         )
     ).all()
+    # 漏斗口径（30 天，按时间窗内是否到达过该节点累计）：
+    # 虚拟商品支付即完成、不会写 shipped_at，因此「已发货」节点同时计入已完成订单，
+    # 避免出现「已完成 170 > 已发货 14」的非单调漏斗；paid 仍以 paid_at 为准。
     funnel = {
         "created": await db.scalar(select(func.count()).select_from(Order).where(Order.created_at >= now - timedelta(days=30))),
         "paid": await db.scalar(select(func.count()).select_from(Order).where(Order.paid_at.is_not(None), Order.paid_at >= now - timedelta(days=30))),
-        "shipped": await db.scalar(select(func.count()).select_from(Order).where(Order.shipped_at.is_not(None), Order.shipped_at >= now - timedelta(days=30))),
+        "shipped": await db.scalar(
+            select(func.count()).select_from(Order).where(
+                or_(
+                    (Order.shipped_at.is_not(None)) & (Order.shipped_at >= now - timedelta(days=30)),
+                    (Order.completed_at.is_not(None)) & (Order.completed_at >= now - timedelta(days=30)),
+                )
+            )
+        ),
         "completed": await db.scalar(select(func.count()).select_from(Order).where(Order.completed_at.is_not(None), Order.completed_at >= now - timedelta(days=30))),
     }
     buyers = (

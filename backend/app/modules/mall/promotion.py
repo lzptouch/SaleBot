@@ -287,7 +287,11 @@ async def list_available_coupons(account_id: str) -> list[dict[str, Any]]:
             claimed = int(mine.get(row.id, 0))
             data["claimed_by_me"] = claimed
             data["sold_out"] = row.total_quantity > 0 and row.claimed_quantity >= row.total_quantity
-            data["can_claim"] = not data["sold_out"] and claimed < row.per_user_limit
+            data["can_claim"] = (
+                row.get_type == "claim"
+                and not data["sold_out"]
+                and claimed < row.per_user_limit
+            )
             result.append(data)
         return result
 
@@ -317,19 +321,28 @@ async def claim_coupon(account_id: str, coupon_id: str) -> dict[str, Any]:
     now = utcnow()
     async with SessionLocal() as db:
         async with db.begin():
-            coupon = await db.get(MallCoupon, coupon_id)
+            # 行锁串行化同一券的并发领取：先查后改会突破每人限领
+            coupon = await db.scalar(
+                select(MallCoupon).where(MallCoupon.id == coupon_id).with_for_update()
+            )
             if not coupon or coupon.status != "on":
                 raise DomainError("MALL_COUPON_NOT_FOUND", "优惠券不存在或已停用", 404)
+            if coupon.get_type != "claim":
+                raise DomainError("MALL_COUPON_NOT_CLAIMABLE", "该券为定向发放，不支持用户领取", 409)
             if (coupon.starts_at and coupon.starts_at > now) or (coupon.ends_at and coupon.ends_at <= now):
                 raise DomainError("MALL_COUPON_INVALID", "优惠券不在领取时间内", 409)
-            claimed = await db.scalar(
-                select(func.count()).select_from(MallUserCoupon).where(
-                    MallUserCoupon.coupon_id == coupon_id,
-                    MallUserCoupon.account_id == account_id,
-                    MallUserCoupon.status != "expired",
+            claimed_rows = (
+                await db.execute(
+                    select(MallUserCoupon.id)
+                    .where(
+                        MallUserCoupon.coupon_id == coupon_id,
+                        MallUserCoupon.account_id == account_id,
+                        MallUserCoupon.status != "expired",
+                    )
+                    .with_for_update()
                 )
-            )
-            if int(claimed or 0) >= coupon.per_user_limit:
+            ).scalars().all()
+            if len(claimed_rows) >= coupon.per_user_limit:
                 raise DomainError("MALL_COUPON_LIMIT_REACHED", "已达到该券的每人限领数量", 409)
             result = await db.execute(
                 update(MallCoupon)
@@ -348,6 +361,7 @@ async def claim_coupon(account_id: str, coupon_id: str) -> dict[str, Any]:
                 status="unused",
                 claimed_at=now,
                 expire_at=expire_at,
+                source="claim",
             )
             db.add(user_coupon)
             await db.flush()
@@ -366,6 +380,12 @@ async def create_coupon(payload: dict[str, Any]) -> dict[str, Any]:
     rate = Decimal(str(payload.get("discount_rate", 1)))
     if coupon_type == "discount" and not (Decimal("0") < rate < Decimal("1")):
         raise DomainError("VALIDATION_ERROR", "折扣率应在 0 与 1 之间（如 0.9 表示 9 折）", 422)
+    scope_type = str(payload.get("scope_type") or "all")
+    if scope_type not in {"all", "product", "category", "exclude"}:
+        raise DomainError("VALIDATION_ERROR", "适用范围只能是 all / product / category / exclude", 422)
+    get_type = str(payload.get("get_type") or "claim")
+    if get_type not in {"claim", "system", "activity"}:
+        raise DomainError("VALIDATION_ERROR", "领券类型只能是 claim / system / activity", 422)
     async with SessionLocal() as db:
         async with db.begin():
             row = MallCoupon(
@@ -380,8 +400,9 @@ async def create_coupon(payload: dict[str, Any]) -> dict[str, Any]:
                 starts_at=_parse_dt(payload.get("starts_at")),
                 ends_at=_parse_dt(payload.get("ends_at")),
                 valid_days=max(1, int(payload.get("valid_days", 30))),
-                scope_type=str(payload.get("scope_type") or "all"),
+                scope_type=scope_type,
                 scope_ids=payload.get("scope_ids") or [],
+                get_type=get_type,
                 status=str(payload.get("status") or "on"),
             )
             if row.valid_type == "fixed" and not row.ends_at:
@@ -403,9 +424,19 @@ async def update_coupon(coupon_id: str, payload: dict[str, Any]) -> dict[str, An
             row = await db.get(MallCoupon, coupon_id)
             if not row:
                 raise DomainError("MALL_COUPON_NOT_FOUND", "优惠券不存在", 404)
-            for field in ("title", "status", "valid_type", "scope_type"):
+            for field in ("title", "status", "valid_type"):
                 if field in payload:
                     setattr(row, field, str(payload.get(field) or ""))
+            if "scope_type" in payload:
+                scope_type = str(payload.get("scope_type") or "all")
+                if scope_type not in {"all", "product", "category", "exclude"}:
+                    raise DomainError("VALIDATION_ERROR", "适用范围只能是 all / product / category / exclude", 422)
+                row.scope_type = scope_type
+            if "get_type" in payload:
+                get_type = str(payload.get("get_type") or "claim")
+                if get_type not in {"claim", "system", "activity"}:
+                    raise DomainError("VALIDATION_ERROR", "领券类型只能是 claim / system / activity", 422)
+                row.get_type = get_type
             for field in ("threshold_amount", "discount_amount"):
                 if field in payload:
                     setattr(row, field, money(payload.get(field)))
@@ -424,8 +455,20 @@ async def update_coupon(coupon_id: str, payload: dict[str, Any]) -> dict[str, An
             return _coupon_dict(row)
 
 
-async def grant_coupon(coupon_id: str, account_ids: list[str] | None = None) -> dict[str, Any]:
-    """定向发券：为指定用户（或全量用户）发券并推送优惠消息。"""
+async def grant_coupon(
+    coupon_id: str,
+    account_ids: list[str] | None = None,
+    *,
+    source: str = "system",
+    granted_by: str = "",
+    dedupe: bool = False,
+    ignore_user_limit: bool = False,
+) -> dict[str, Any]:
+    """定向发券：为指定用户（或全量用户）发券并推送优惠消息。
+
+    `source` 记录发券来源（system/activity/register/invite/luckdraw）；`dedupe=True`
+    时同一账号同券同来源只发一次；`ignore_user_limit` 用于抽奖奖品等特殊发放。
+    """
     targets = account_ids if account_ids else await notify.user_account_ids()
     async with SessionLocal() as db:
         coupon = await db.get(MallCoupon, coupon_id)
@@ -445,6 +488,19 @@ async def grant_coupon(coupon_id: str, account_ids: list[str] | None = None) -> 
                 )
             ).all()
         )
+        already = set()
+        if dedupe:
+            already = set(
+                (
+                    await db.execute(
+                        select(MallUserCoupon.account_id).where(
+                            MallUserCoupon.coupon_id == coupon_id,
+                            MallUserCoupon.source == source,
+                            MallUserCoupon.account_id.in_(targets[:500]),
+                        )
+                    )
+                ).scalars().all()
+            )
 
     now = utcnow()
     expire_at = ends_at if valid_type == "fixed" else now + timedelta(days=max(1, valid_days))
@@ -452,7 +508,9 @@ async def grant_coupon(coupon_id: str, account_ids: list[str] | None = None) -> 
     async with SessionLocal() as db:
         async with db.begin():
             for account_id in targets:
-                if int(claimed_map.get(account_id, 0)) >= max(1, int(coupon_data["per_user_limit"])):
+                if account_id in already:
+                    continue
+                if not ignore_user_limit and int(claimed_map.get(account_id, 0)) >= max(1, int(coupon_data["per_user_limit"])):
                     continue
                 result = await db.execute(
                     update(MallCoupon)
@@ -461,7 +519,17 @@ async def grant_coupon(coupon_id: str, account_ids: list[str] | None = None) -> 
                 )
                 if result.rowcount == 0:
                     break
-                db.add(MallUserCoupon(coupon_id=coupon_id, account_id=account_id, status="unused", claimed_at=now, expire_at=expire_at))
+                db.add(
+                    MallUserCoupon(
+                        coupon_id=coupon_id,
+                        account_id=account_id,
+                        status="unused",
+                        claimed_at=now,
+                        expire_at=expire_at,
+                        source=source,
+                        granted_by=granted_by[:64],
+                    )
+                )
                 granted_ids.append(account_id)
 
     for account_id in granted_ids:
@@ -474,7 +542,72 @@ async def grant_coupon(coupon_id: str, account_ids: list[str] | None = None) -> 
             payload={"coupon_id": coupon_id, "title": title, "expire_at": expire_at.isoformat() if expire_at else ""},
             dedup_key=f"coupon_grant:{coupon_id}:{account_id}",
         )
-    return {"coupon_id": coupon_id, "granted": len(granted_ids)}
+    return {"coupon_id": coupon_id, "granted": len(granted_ids), "account_ids": granted_ids, "source": source}
+
+
+async def list_user_coupons_admin(
+    *,
+    coupon_id: str = "",
+    account_id: str = "",
+    source: str = "",
+    status: str = "",
+    page: int = 1,
+    page_size: int = 20,
+) -> dict[str, Any]:
+    """管理端发券明细：按用户券记录查询来源、状态与使用订单。"""
+    page = max(1, page)
+    page_size = max(1, min(page_size, 100))
+    async with SessionLocal() as db:
+        stmt = select(MallUserCoupon, MallCoupon).join(MallCoupon, MallCoupon.id == MallUserCoupon.coupon_id)
+        if coupon_id:
+            stmt = stmt.where(MallUserCoupon.coupon_id == coupon_id)
+        if account_id:
+            stmt = stmt.where(MallUserCoupon.account_id == account_id)
+        if source:
+            stmt = stmt.where(MallUserCoupon.source == source)
+        if status:
+            stmt = stmt.where(MallUserCoupon.status == status)
+        total = await db.scalar(select(func.count()).select_from(stmt.subquery()))
+        rows = (
+            await db.execute(
+                stmt.order_by(MallUserCoupon.created_at.desc())
+                .offset((page - 1) * page_size)
+                .limit(page_size)
+            )
+        ).all()
+        items = []
+        for user_coupon, coupon in rows:
+            data = model_dict(user_coupon)
+            data["coupon"] = _coupon_dict(coupon)
+            items.append(data)
+    return {"items": items, "total": int(total or 0), "page": page, "page_size": page_size}
+
+
+async def list_coupons_admin() -> list[dict[str, Any]]:
+    async with SessionLocal() as db:
+        rows = (
+            await db.execute(
+                select(MallCoupon).order_by(MallCoupon.created_at.desc()).limit(200)
+            )
+        ).scalars().all()
+        return [_coupon_dict(row) for row in rows]
+
+
+async def expire_coupons() -> dict[str, Any]:
+    """过期券任务：把未使用且已过期的用户券置为 expired（幂等）。"""
+    now = utcnow()
+    async with SessionLocal() as db:
+        async with db.begin():
+            result = await db.execute(
+                update(MallUserCoupon)
+                .where(
+                    MallUserCoupon.status == "unused",
+                    MallUserCoupon.expire_at.is_not(None),
+                    MallUserCoupon.expire_at <= now,
+                )
+                .values(status="expired")
+            )
+            return {"expired": int(result.rowcount or 0)}
 
 
 # ---------- 收货地址簿 ----------
@@ -539,12 +672,15 @@ __all__ = [
     "delete_banner",
     "delete_category",
     "delete_recommend",
+    "expire_coupons",
     "grant_coupon",
     "list_addresses",
     "list_available_coupons",
     "list_banners",
     "list_my_coupons",
     "list_recommends",
+    "list_coupons_admin",
+    "list_user_coupons_admin",
     "save_address",
     "save_banner",
     "save_category",
