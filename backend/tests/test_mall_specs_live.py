@@ -246,10 +246,15 @@ async def test_live_room_goods_and_offline_visibility() -> None:
             }
         )
         room_id = room["id"]
+        detail = await live.get_room(room_id)
+        # 未提供的可选字段必须是空字符串，不能因为默认值缺失被序列化成 "None"
+        assert detail["cover_url"] == "/live.png"
+        assert detail["room_id"] == ""
+        assert detail["room_url"] == ""
         public = await live.list_rooms()
         found = next(item for item in public if item["id"] == room_id)
         assert found["products"][0]["id"] == product_id
-        assert (await live.get_room(room_id))["title"].startswith("直播-")
+        assert detail["title"].startswith("直播-")
         await live.save_room({"status": "off"}, room_id)
         with pytest.raises(DomainError):
             await live.get_room(room_id)

@@ -171,7 +171,7 @@ async def create_request(account_id: str, order_id: str, payload: dict[str, Any]
             await db.flush()
             from app.modules.mall import after_sale
 
-            after_sale.add_after_sale_log(db, request.id, "applied", note=reason, operator_id=account_id, operator_role="user", detail={"type": rtype, "amount": float(amount), "quantity": quantity})
+            await after_sale.add_after_sale_log(db, request.id, "applied", note=reason, operator_id=account_id, operator_role="user", detail={"type": rtype, "amount": float(amount), "quantity": quantity})
             await db.flush()
             result = model_dict(request)
     # W3-6 退款自动化：满足规则的小额仅退款自动审批（不阻塞主链路，失败仅记录）
@@ -204,7 +204,7 @@ async def cancel_request(account_id: str, request_id: str) -> dict[str, Any]:
             request.status = "cancelled"
             from app.modules.mall import after_sale
 
-            after_sale.add_after_sale_log(db, request.id, "cancelled", note="用户取消售后申请", operator_id=account_id, operator_role="user")
+            await after_sale.add_after_sale_log(db, request.id, "cancelled", note="用户取消售后申请", operator_id=account_id, operator_role="user")
             await db.flush()
             return model_dict(request)
 
@@ -258,11 +258,11 @@ async def review_request(request_id: str, action: str, note: str = "", *, actor_
             request.operator_note = note[:255]
             if action == "approve":
                 request.approved_at = utcnow()
-                after_sale.add_after_sale_log(db, request.id, "approved", note=note, operator_id=actor_id, operator_role=actor_role)
+                await after_sale.add_after_sale_log(db, request.id, "approved", note=note, operator_id=actor_id, operator_role=actor_role)
                 if request.type == "refund_only":
                     await _attempt_refund(db, request, actor_id=actor_id, actor_role=actor_role)
             else:
-                after_sale.add_after_sale_log(db, request.id, "rejected", note=note, operator_id=actor_id, operator_role=actor_role)
+                await after_sale.add_after_sale_log(db, request.id, "rejected", note=note, operator_id=actor_id, operator_role=actor_role)
             await db.flush()
             return model_dict(request)
 
@@ -275,7 +275,7 @@ async def confirm_receipt(request_id: str, note: str = "", *, actor_id: str = "a
         async with db.begin():
             request = await _transition(db, request_id, "received")
             request.operator_note = note[:255] or request.operator_note
-            after_sale.add_after_sale_log(db, request.id, "received", note=note, operator_id=actor_id, operator_role=actor_role)
+            await after_sale.add_after_sale_log(db, request.id, "received", note=note, operator_id=actor_id, operator_role=actor_role)
             await _attempt_refund(db, request, actor_id=actor_id, actor_role=actor_role)
             await db.flush()
             return model_dict(request)
@@ -344,7 +344,7 @@ async def _refresh_refund_projection(db, order: Order, request: MallRefundReques
                     if result.rowcount:
                         from app.modules.mall import after_sale as _after_sale
 
-                        _after_sale.add_after_sale_log(db, request.id, "coupon_restored", note="整单退完后回补优惠券", detail={"user_coupon_id": order.user_coupon_id})
+                        await _after_sale.add_after_sale_log(db, request.id, "coupon_restored", note="整单退完后回补优惠券", detail={"user_coupon_id": order.user_coupon_id})
             if int(order.points_used or 0) > 0:
                 try:
                     await points_engine.grant(
@@ -407,7 +407,7 @@ async def _attempt_refund(db, request: MallRefundRequest, *, existing: MallRefun
         refund_order.status = "failed"
         refund_order.failure_reason = str(exc)[:255] or "渠道退款失败"
         refund_order.next_retry_at = utcnow() + timedelta(minutes=5)
-        after_sale.add_after_sale_log(db, request.id, "refund_failed", note=refund_order.failure_reason, operator_id=actor_id, operator_role=actor_role, detail={"refund_order_id": refund_order.id})
+        await after_sale.add_after_sale_log(db, request.id, "refund_failed", note=refund_order.failure_reason, operator_id=actor_id, operator_role=actor_role, detail={"refund_order_id": refund_order.id})
         await db.flush()
         return refund_order
     was_received = request.status == "received"
@@ -440,7 +440,7 @@ async def _attempt_refund(db, request: MallRefundRequest, *, existing: MallRefun
         db, order.id, "refunded", f"售后退款成功：{amount}", actor_id=actor_id, actor_role=actor_role,
         detail={"request_id": request.id, "refund_no": refund_order.refund_no, "amount": float(amount)},
     )
-    after_sale.add_after_sale_log(db, request.id, "refunded", note=f"退款成功 {amount}", operator_id=actor_id, operator_role=actor_role, detail={"refund_order_id": refund_order.id, "amount": float(amount)})
+    await after_sale.add_after_sale_log(db, request.id, "refunded", note=f"退款成功 {amount}", operator_id=actor_id, operator_role=actor_role, detail={"refund_order_id": refund_order.id, "amount": float(amount)})
     await db.flush()
     return refund_order
 

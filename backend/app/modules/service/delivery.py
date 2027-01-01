@@ -43,6 +43,25 @@ async def push_or_store(
                 content=content[:2000],
                 payload=message,
             ))
+            from app.platform.push import service as mobile_push
+
+            sender = str((message or {}).get("sender_role") or (message or {}).get("type") or "")
+            if domain == "service":
+                title = "售后客服有新回复" if sender == "agent" else "智能客服有新回复"
+                deep_link = f"/chat/service/{ref_id}"
+            else:
+                title = "专属销售顾问有新消息" if sender in {"human_sent", "agent"} else "SaleBot 销售顾问有新消息"
+                deep_link = "/chat/sales"
+            # 离线才推送；在线会话继续只走 WebSocket，避免前台重复提醒。
+            await mobile_push.enqueue_push(
+                account_id=account_id,
+                category="message",
+                title=title,
+                body="点击查看最新消息",
+                deep_link=deep_link,
+                dedup_key=f"chat:{domain}:{msg_id}",
+                db=db,
+            )
             await db.commit()
     return {"delivered": False, "channels": 0, "offline": True}
 

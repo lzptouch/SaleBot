@@ -6,7 +6,7 @@ import asyncio
 from datetime import datetime
 
 import pytest
-from sqlalchemy import select, update
+from sqlalchemy import delete, insert, select
 
 from app.modules.mall import activity, marketing, member, sign
 from app.modules.mall.models import MallPointAccount, MallSignRecord, MallSignRule
@@ -23,17 +23,29 @@ async def _dispose_engine():
 
 @pytest.fixture(autouse=True)
 async def _isolate_sign_rules():
-    """暂时关闭既有生效规则，保证用例规则集隔离；结束后恢复。"""
+    """用例期间移除既有规则，保证规则集隔离（同日规则唯一约束也需隔离）；结束后恢复。"""
     async with SessionLocal() as db:
         async with db.begin():
             rows = (await db.execute(select(MallSignRule))).scalars().all()
-            saved = [(row.id, row.status) for row in rows]
-            await db.execute(update(MallSignRule).values(status="off"))
-    yield
-    async with SessionLocal() as db:
-        async with db.begin():
-            for rule_id, status in saved:
-                await db.execute(update(MallSignRule).where(MallSignRule.id == rule_id).values(status=status))
+            saved = [
+                {
+                    "id": row.id,
+                    "days": row.days,
+                    "reward_integral": row.reward_integral,
+                    "reward_growth": row.reward_growth,
+                    "is_cycle": row.is_cycle,
+                    "status": row.status,
+                }
+                for row in rows
+            ]
+            await db.execute(delete(MallSignRule))
+    try:
+        yield
+    finally:
+        async with SessionLocal() as db:
+            async with db.begin():
+                for data in saved:
+                    await db.execute(insert(MallSignRule).values(**data))
 
 
 async def _make_rules() -> list[str]:

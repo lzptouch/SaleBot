@@ -206,10 +206,10 @@ async def save_article(payload: dict[str, Any], article_id: str = "") -> dict[st
                 row = MallArticle(title=title)
                 db.add(row)
             row.title = title[:128]
-            row.category = str(payload.get("category") or (row.category if row else "news"))[:32]
-            row.cover_url = str(payload.get("cover_url") or (row.cover_url if row else ""))[:512]
-            row.summary = str(payload.get("summary") or (row.summary if row else ""))[:500]
-            row.content = str(payload.get("content") or (row.content if row else ""))
+            row.category = str(payload.get("category") or row.category or "news")[:32]
+            row.cover_url = str(payload.get("cover_url") or row.cover_url or "")[:512]
+            row.summary = str(payload.get("summary") or row.summary or "")[:500]
+            row.content = str(payload.get("content") or row.content or "")
             status = str(payload.get("status") or row.status or "draft")
             if status not in ARTICLE_STATUSES:
                 raise DomainError("VALIDATION_ERROR", "文章状态只能是 draft / published / offline", 422)
@@ -440,8 +440,8 @@ async def save_activity_area(payload: dict[str, Any], area_id: str = "") -> dict
                 row = MallActivityArea(title=title)
                 db.add(row)
             row.title = title[:128]
-            row.subtitle = str(payload.get("subtitle") or (row.subtitle if row else ""))[:255]
-            row.image_url = str(payload.get("image_url") or (row.image_url if row else ""))[:512]
+            row.subtitle = str(payload.get("subtitle") or row.subtitle or "")[:255]
+            row.image_url = str(payload.get("image_url") or row.image_url or "")[:512]
             row.starts_at = starts_at
             row.ends_at = ends_at
             row.status = str(payload.get("status") or row.status or "on")

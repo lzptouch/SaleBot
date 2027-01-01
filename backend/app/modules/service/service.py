@@ -505,7 +505,18 @@ async def accept_task(account: Account, task_id: str) -> dict[str, Any]:
             if occupied:
                 await pool_service.release_agent_capacity(account.id)
             raise
-    await manager.send_account(task.account_id, ws_event("agent.assigned", task.domain, {"task_id": task.id, "agent": account_public(account)}))
+    ws_sent = await manager.send_account(task.account_id, ws_event("agent.assigned", task.domain, {"task_id": task.id, "agent": account_public(account)}))
+    if not ws_sent and task.account_id:
+        from app.platform.push import service as mobile_push
+
+        await mobile_push.enqueue_push(
+            account_id=task.account_id,
+            category="message",
+            title="人工客服已接入" if task.domain == "service" else "销售顾问已接入",
+            body="点击进入会话",
+            deep_link=f"/chat/service/{task.ref_id}" if task.domain == "service" else "/chat/sales",
+            dedup_key=f"handoff:{task.id}:accepted",
+        )
     return model_dict(task)
 
 

@@ -91,6 +91,9 @@ async def test_brand_supplier_product_filter_and_guard() -> None:
 
 async def test_article_publish_visibility_and_policy() -> None:
     draft = await content.save_article({"title": f"草稿-{_tag()}", "content": "未发布"})
+    # 未提供的可选字段保持空字符串，避免移动端把 "None" 当成封面/摘要展示
+    assert draft["cover_url"] == ""
+    assert draft["summary"] == ""
     published = await content.save_article(
         {
             "title": f"已发布-{_tag()}",
@@ -173,6 +176,9 @@ async def test_decoration_items_and_activity_area_window() -> None:
         active = await content.list_activity_areas(only_active=True)
         area_item = next(item for item in active if item["id"] == area["id"])
         assert area_item["products"][0]["id"] == product_id
+        # 未提供的可选字段保持空字符串，避免移动端把 "None" 当成活动图片展示
+        assert area_item["subtitle"] == ""
+        assert area_item["image_url"] == ""
     finally:
         await content.delete_decoration(decoration["id"])
         await content.delete_activity_area(area["id"])

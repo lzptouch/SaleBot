@@ -28,7 +28,8 @@ from app.shared.db import SessionLocal, utcnow
 from app.shared.errors import DomainError
 from app.shared.redis_client import redis_client
 
-PURPOSES = {"login", "register", "pay_password", "withdraw", "bind", "notify"}
+# reset_password 用于账号找回（只发绑定手机号），其余用途保持商城/登录原契约。
+PURPOSES = {"login", "register", "pay_password", "withdraw", "bind", "notify", "reset_password"}
 MAX_VERIFY_ATTEMPTS = 5
 _cooldown_key = "mall:sms:cooldown:{mobile}"
 _daily_key = "mall:sms:daily:{mobile}:{date}"

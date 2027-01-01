@@ -123,6 +123,18 @@ class Settings:
     mongo_uri: str = field(default_factory=lambda: os.getenv("MONGO_URI", "mongodb://127.0.0.1:17018"))
     mongo_db: str = field(default_factory=lambda: os.getenv("MONGO_DB", "salebot"))
     session_ttl: int = field(default_factory=lambda: _int("AUTH_SESSION_TTL_SECONDS", 43200))
+    mobile_access_ttl: int = field(default_factory=lambda: _int("MOBILE_ACCESS_TTL_SECONDS", 900))
+    mobile_refresh_ttl: int = field(default_factory=lambda: _int("MOBILE_REFRESH_TTL_SECONDS", 30 * 24 * 3600))
+    mobile_refresh_max_ttl: int = field(default_factory=lambda: _int("MOBILE_REFRESH_MAX_TTL_SECONDS", 90 * 24 * 3600))
+    mobile_token_pepper: str = field(
+        default_factory=lambda: os.getenv("MOBILE_TOKEN_PEPPER") or os.getenv("FIELD_CRYPTO_KEY", "dev-only")
+    )
+    push_provider: str = field(default_factory=lambda: os.getenv("PUSH_PROVIDER", "auto"))
+    expo_push_access_token: str = field(default_factory=lambda: os.getenv("EXPO_PUSH_ACCESS_TOKEN", ""))
+    expo_push_api_url: str = field(
+        default_factory=lambda: os.getenv("EXPO_PUSH_API_URL", "https://exp.host/--/api/v2/push/send")
+    )
+    push_http_timeout_seconds: float = field(default_factory=lambda: _float("PUSH_HTTP_TIMEOUT_SECONDS", 10.0))
     mfa_enforced: bool = field(default_factory=lambda: _bool("MFA_ENFORCED", False))
     mfa_enrollment_policy: str = field(
         default_factory=lambda: os.getenv("MFA_ENROLLMENT_POLICY", "admin_approval" if os.getenv("ENV") == "prod" else "open")
@@ -215,7 +227,8 @@ class Settings:
     cors_origins: list[str] = field(default_factory=lambda: [
         x.strip() for x in os.getenv(
             "CORS_ORIGINS",
-            "http://localhost:5273,http://localhost:5274,http://localhost:5275,http://localhost:5276",
+            "http://localhost:5273,http://localhost:5274,http://localhost:5275,http://localhost:5276,"
+            "http://localhost:8081,http://127.0.0.1:8081",
         ).split(",") if x.strip()
     ])
 

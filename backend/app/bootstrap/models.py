@@ -105,13 +105,27 @@ from app.modules.service.models import (
     TicketComment,
 )
 from app.platform.audit.models import AuditLog
-from app.platform.identity.models import Account, CustomerProfile, Permission, Role, RolePermission
+from app.platform.identity.models import (
+    Account,
+    AccountDeletionRequest,
+    CustomerProfile,
+    MobileRefreshToken,
+    Permission,
+    Role,
+    RolePermission,
+)
 from app.platform.operations.models import DashboardSnapshot, MonitorMetric, Note, SystemConfig, SystemNotice
+from app.platform.push.models import (
+    MobileDevice,
+    MobileNotificationPreference,
+    MobilePushDelivery,
+)
 from app.shared.outbox import OutboxEvent
 
 __all__ = [
     'AccountBalance',
     'Account',
+    'AccountDeletionRequest',
     'AgentSessionHistory',
     'AssignmentRecord',
     'AuditLog',
@@ -176,7 +190,11 @@ __all__ = [
     'MallWithdrawAccount',
     'MallWithdrawLog',
     'MallWithdrawRequest',
+    'MobileDevice',
+    'MobileNotificationPreference',
+    'MobilePushDelivery',
     'MonitorMetric',
+    'MobileRefreshToken',
     'Note',
     'OutboxEvent',
     'OfflineMessage',

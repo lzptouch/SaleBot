@@ -255,8 +255,12 @@ class MallPointAccount(Base, TimestampMixin):
     total_earned: Mapped[int] = mapped_column(default=0)
 
 
-class MallPointFlow(Base, TimestampMixin):
-    """积分流水：`ref_id`（如 order_pay:{payment_id}）在账户内唯一，重复发放幂等。"""
+class MallPointFlow(Base):
+    """积分流水：`ref_id`（如 order_pay:{payment_id}）在账户内唯一，重复发放幂等。
+
+    流水是不可变账本，只记录 created_at；数据库表没有 updated_at，
+    因此不能混入会额外 SELECT updated_at 的 TimestampMixin。
+    """
 
     __tablename__ = "mall_point_flow"
     id: Mapped[str] = mapped_column(String(64), primary_key=True, default=lambda: gen_id("pflw"))

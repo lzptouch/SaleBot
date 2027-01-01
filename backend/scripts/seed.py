@@ -267,6 +267,264 @@ async def main() -> None:
             payload={"link": "/mall"},
             dedup_key="seed:campaign:welcome",
         )
+
+    # v1.1 会员互动演示配置：签到规则与积分抽奖奖品池（幂等，后台可继续修改）
+    from app.modules.mall import luckdraw
+    from app.modules.mall import sign as sign_service
+    from app.modules.mall.models import MallLuckdrawPrize, MallSignRule
+
+    async with SessionLocal() as db:
+        has_sign_rules = await db.scalar(select(MallSignRule.id).limit(1))
+        has_luckdraw_prizes = await db.scalar(select(MallLuckdrawPrize.id).limit(1))
+    if not has_sign_rules:
+        for days, integral, growth, cycle in (
+            (1, 5, 2, False),
+            (2, 10, 3, False),
+            (3, 15, 4, False),
+            (4, 20, 5, False),
+            (5, 25, 6, False),
+            (6, 30, 8, False),
+            (7, 50, 12, True),
+        ):
+            await sign_service.save_rule({
+                "days": days,
+                "reward_integral": integral,
+                "reward_growth": growth,
+                "is_cycle": cycle,
+                "status": "on",
+            })
+    if not has_luckdraw_prizes:
+        for payload in (
+            {"name": "5 积分", "prize_type": "integral", "value": "5", "weight": 6, "stock": -1, "sort_order": 1, "status": "on"},
+            {"name": "10 积分", "prize_type": "integral", "value": "10", "weight": 3, "stock": -1, "sort_order": 2, "status": "on"},
+            {"name": "50 积分", "prize_type": "integral", "value": "50", "weight": 1, "stock": 20, "sort_order": 3, "status": "on"},
+            {"name": "谢谢参与", "prize_type": "none", "value": "", "weight": 4, "stock": -1, "sort_order": 4, "status": "on"},
+        ):
+            await luckdraw.save_prize(payload)
+
+    # v1.1 拼团/砍价演示配置：标准版虚拟商品，便于无地址场景直接联调
+    from app.modules.mall import bargain as bargain_service
+    from app.modules.mall import team as team_service
+    from app.modules.mall.models import MallBargain, MallTeamActivity
+
+    async with SessionLocal() as db:
+        standard = await db.scalar(select(Product).where(Product.sku == "SKU-STD"))
+        standard_sku = (
+            await db.scalar(
+                select(ProductSku)
+                .where(ProductSku.product_id == standard.id, ProductSku.status == "on")
+                .order_by(ProductSku.created_at)
+            )
+            if standard
+            else None
+        )
+        has_team_activity = await db.scalar(select(MallTeamActivity.id).limit(1))
+        has_bargain_activity = await db.scalar(select(MallBargain.id).limit(1))
+    if standard and standard_sku:
+        now = utcnow()
+        if not has_team_activity:
+            await team_service.save_activity({
+                "product_id": standard.id,
+                "sku_id": standard_sku.id,
+                "team_price": round(float(standard_sku.price) * 0.85, 2),
+                "people_num": 2,
+                "time_limit_seconds": 3600,
+                "starts_at": (now - timedelta(hours=1)).isoformat(),
+                "ends_at": (now + timedelta(days=30)).isoformat(),
+                "stock": 50,
+                "per_user_limit": 0,
+                "status": "on",
+            })
+        if not has_bargain_activity:
+            price = float(standard_sku.price)
+            floor = max(0.01, round(price - 39, 2))
+            await bargain_service.save_bargain({
+                "product_id": standard.id,
+                "sku_id": standard_sku.id,
+                "start_price": price,
+                "floor_price": floor,
+                "knife_min_amount": round(price - floor, 2),
+                "knife_max_amount": round(price - floor, 2),
+                "time_limit_seconds": 3600,
+                "limit_count": 0,
+                "starts_at": (now - timedelta(hours=1)).isoformat(),
+                "ends_at": (now + timedelta(days=30)).isoformat(),
+                "status": "on",
+            })
+
+    # v1.1 分销演示配置：仅在全新库无配置/等级时写入，避免覆盖后台已有策略
+    from app.bootstrap.models import SystemConfig
+    from app.modules.mall import distribution as distribution_service
+    from app.modules.mall.models import MallDistributionGoods, MallDistributionLevel
+
+    async with SessionLocal() as db:
+        has_distribution_config = await db.get(SystemConfig, distribution_service.CONFIG_KEY)
+        has_distribution_levels = await db.scalar(select(MallDistributionLevel.id).limit(1))
+        existing_goods = (
+            await db.scalar(
+                select(MallDistributionGoods.id).where(
+                    MallDistributionGoods.product_id == standard.id
+                )
+            )
+            if standard
+            else None
+        )
+    if has_distribution_config is None:
+        await distribution_service.save_config({
+            "enabled": True,
+            "auto_approve": True,
+            "max_depth": 3,
+            "default_ratio": 0.08,
+            "settle_days": 7,
+            "level_up_enabled": True,
+        })
+    if not has_distribution_levels:
+        await distribution_service.save_level({
+            "name": "见习分销员",
+            "level": 1,
+            "ratio": "0.05",
+            "condition_type": "none",
+            "condition_value": "0",
+            "status": "on",
+        })
+        await distribution_service.save_level({
+            "name": "高级分销员",
+            "level": 2,
+            "ratio": "0.08",
+            "condition_type": "invite_count",
+            "condition_value": "5",
+            "status": "on",
+        })
+    if standard and not existing_goods:
+        await distribution_service.upsert_goods({
+            "product_id": standard.id,
+            "is_distribution": True,
+            "ratio": "0.08",
+            "level_ratios": {},
+        })
+
+    # v1.1 内容/直播/自提演示数据：仅在对应表为空时写入，避免覆盖后台运营内容
+    from app.modules.mall import content as content_service
+    from app.modules.mall import live as live_service
+    from app.modules.mall import pickup as pickup_service
+    from app.modules.mall import settings as mall_settings
+    from app.modules.mall.models import (
+        MallActivityArea,
+        MallArticle,
+        MallLiveRoom,
+        MallPolicy,
+        MallSelffetchShop,
+    )
+
+    async with SessionLocal() as db:
+        has_articles = await db.scalar(select(MallArticle.id).limit(1))
+        has_activity_area = await db.scalar(select(MallActivityArea.id).limit(1))
+        has_live_room = await db.scalar(select(MallLiveRoom.id).limit(1))
+        has_shop = await db.scalar(select(MallSelffetchShop.id).limit(1))
+        existing_policy_types = set((await db.execute(select(MallPolicy.type))).scalars().all())
+
+    content_now = utcnow()
+    if not has_articles:
+        for payload in (
+            {
+                "title": "SaleBot 标准版使用指南",
+                "category": "guide",
+                "summary": "了解标准版的适用场景、开通方式与常见问题。",
+                "content": (
+                    "SaleBot 标准版适合个人与小微团队快速搭建智能销售与售后服务。\n\n"
+                    "1. 登录后进入商城选择规格并完成下单；\n"
+                    "2. 在首页或消息中心发起销售咨询，也可以上传图片说明问题；\n"
+                    "3. 需要人工协助时可在会话中申请转人工；\n"
+                    "4. 实物商品支持快递配送，开通自提后也可选择门店自提。\n\n"
+                    "本文为演示内容，运营人员可在管理后台修改或下线。"
+                ),
+                "status": "published",
+                "sort_order": 1,
+            },
+            {
+                "title": "售后与退换货说明",
+                "category": "service",
+                "summary": "订单售后入口、审核流程与退货物流填写说明。",
+                "content": (
+                    "订单支付后，可在订单详情对商品发起仅退款或退货退款，并上传最多 9 张凭证图片。\n\n"
+                    "商家审核通过退货退款后，请在售后详情填写退货物流公司与单号；"
+                    "商家确认收货后完成退款。待审核售后可以撤销，被拒绝或取消后可以再次申请。\n\n"
+                    "退款金额与可退数量以服务端校验为准；本文为演示内容，可在管理后台调整。"
+                ),
+                "status": "published",
+                "sort_order": 2,
+            },
+        ):
+            await content_service.save_article(payload)
+
+    if not has_activity_area and standard:
+        await content_service.save_activity_area({
+            "title": "SaleBot 标准版体验活动",
+            "subtitle": "演示活动专区：活动商品可在管理后台调整",
+            "starts_at": (content_now - timedelta(hours=1)).isoformat(),
+            "ends_at": (content_now + timedelta(days=30)).isoformat(),
+            "status": "on",
+            "sort_order": 1,
+            "product_ids": [standard.id],
+        })
+
+    if not has_live_room and standard:
+        await live_service.save_room({
+            "title": "SaleBot 标准版直播讲解",
+            "anchor_name": "SaleBot 小助手",
+            "starts_at": (content_now - timedelta(minutes=30)).isoformat(),
+            "ends_at": (content_now + timedelta(days=7)).isoformat(),
+            "status": "on",
+            "sort_order": 1,
+            "product_ids": [standard.id],
+        })
+
+    for policy_type, title, content in (
+        (
+            "service",
+            "SaleBot 商城服务条款",
+            "本条款为演示内容：下单前请确认商品规格、价格、库存与配送方式；"
+            "订单金额、优惠、积分与运费以服务端结算结果为准。",
+        ),
+        (
+            "after_sale",
+            "售后政策",
+            "本政策为演示内容：支持在订单详情发起仅退款或退货退款，"
+            "退款金额与可退数量以服务端校验为准；审核结果与退货物流可在售后详情查看。",
+        ),
+        (
+            "privacy",
+            "商城隐私说明",
+            "本说明为演示内容：商城仅处理下单、支付、履约与售后所必需的信息，"
+            "完整隐私与权限说明请查看 App 首次启动的隐私说明页面。",
+        ),
+    ):
+        if policy_type not in existing_policy_types:
+            await content_service.save_policy({"type": policy_type, "title": title, "content": content, "status": "on"})
+
+    if not has_shop:
+        for payload in (
+            {
+                "name": "SaleBot 杭州体验店",
+                "address": "浙江省杭州市西湖区文三路 100 号",
+                "phone": "0571-88888888",
+                "business_hours": "每日 09:00-21:00",
+                "status": "on",
+                "sort_order": 1,
+            },
+            {
+                "name": "SaleBot 上海服务点",
+                "address": "上海市浦东新区世纪大道 200 号",
+                "phone": "021-66666666",
+                "business_hours": "周一至周六 10:00-20:00",
+                "status": "on",
+                "sort_order": 2,
+            },
+        ):
+            await pickup_service.save_shop(payload)
+        # 仅当 seed 新建门店时开启自提开关；已有门店说明后台可能已自行配置，不覆盖。
+        await mall_settings.save_group_settings("features", {"mall.features.selffetch": True})
+
     print("seed completed")
 
 

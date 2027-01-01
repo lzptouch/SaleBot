@@ -9,6 +9,7 @@ from app.modules.mall import remind as mall_remind
 from app.modules.sales import service as sales
 from app.modules.service import delivery, handoff, help_center
 from app.modules.service.pool import pool_service
+from app.platform.identity import lifecycle as identity_lifecycle
 from app.shared import outbox, scheduler
 
 
@@ -49,3 +50,5 @@ def register_default_jobs() -> None:
     scheduler.register_job("hot_product_daily", _guarded("hot_product_daily", mall_hot.daily_hot_products))
     # W7-6：outbox 消费（事件转发 / 营销事件等 handler 由各域注册，见 shared.outbox.register_handler）
     scheduler.register_job("outbox_consumer", _guarded("outbox_consumer", outbox.run_outbox_consumer))
+    # 账号生命周期：7 天冷静期到期的注销申请（内部幂等，执行前复核阻断项）。
+    scheduler.register_job("account_deletion", _guarded("account_deletion", identity_lifecycle.execute_due_deletions))

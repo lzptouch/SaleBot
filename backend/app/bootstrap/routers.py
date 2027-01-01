@@ -4,13 +4,14 @@ from __future__ import annotations
 
 from fastapi import FastAPI
 
-from app.api import agent, auth, mall, reviewer, system, user, user_images, widget, ws
+from app.api import agent, auth, mall, mobile, reviewer, system, user, user_images, widget, ws
 from app.api.admin import mall_router, platform_router, sales_router, service_router, vision_router
 
 
 def register_routers(app: FastAPI) -> None:
     for router in (
         auth.router,
+        mobile.router,
         user.router,
         user_images.router,
         agent.router,

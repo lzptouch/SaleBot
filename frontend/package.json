@@ -3,7 +3,10 @@
   "private": true,
   "version": "0.1.0",
   "workspaces": [
-    "apps/*",
+    "apps/admin-web",
+    "apps/agent-web",
+    "apps/reviewer-web",
+    "apps/user-web",
     "packages/*"
   ],
   "scripts": {
@@ -11,10 +14,13 @@
     "dev:agent": "npm run dev -w @salebot/agent-web",
     "dev:reviewer": "npm run dev -w @salebot/reviewer-web",
     "dev:admin": "npm run dev -w @salebot/admin-web",
+    "dev:mobile": "npm --prefix apps/user-mobile run start",
     "build": "npm run check:boundaries && npm run build --workspaces --if-present",
     "typecheck": "npm run check:boundaries && npm run typecheck --workspaces --if-present",
+    "typecheck:mobile": "npm --prefix apps/user-mobile run typecheck",
     "check:boundaries": "node scripts/check_boundaries.mjs",
     "test": "vitest run",
+    "test:mobile": "vitest run apps/user-mobile",
     "test:e2e": "cd ../backend && .venv/bin/python -m scripts.reset_demo_mfa && cd ../frontend && playwright test"
   },
   "dependencies": {

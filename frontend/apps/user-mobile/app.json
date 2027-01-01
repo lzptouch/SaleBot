@@ -1,0 +1,35 @@
+{
+  "expo": {
+    "name": "SaleBot",
+    "slug": "salebot-user",
+    "version": "0.1.0",
+    "orientation": "portrait",
+    "scheme": "salebot",
+    "userInterfaceStyle": "light",
+    "ios": {
+      "bundleIdentifier": "com.salebot.user",
+      "supportsTablet": false
+    },
+    "android": {
+      "package": "com.salebot.user"
+    },
+    "web": {
+      "bundler": "metro",
+      "output": "single"
+    },
+    "plugins": [
+      "expo-router",
+      "expo-notifications",
+      [
+        "expo-image-picker",
+        {
+          "photosPermission": "允许 SaleBot 访问相册，用于发送商品、订单或故障图片。",
+          "cameraPermission": "允许 SaleBot 使用相机拍摄需要咨询的图片。"
+        }
+      ]
+    ],
+    "experiments": {
+      "typedRoutes": false
+    }
+  }
+}

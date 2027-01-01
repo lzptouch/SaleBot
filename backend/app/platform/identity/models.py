@@ -12,7 +12,7 @@ from sqlalchemy import (
 from sqlalchemy.dialects.mysql import DATETIME
 from sqlalchemy.orm import Mapped, mapped_column
 
-from app.shared.db import Base, TimestampMixin, gen_id
+from app.shared.db import Base, TimestampMixin, gen_id, utcnow
 
 
 class Account(Base, TimestampMixin):
@@ -40,6 +40,23 @@ class Account(Base, TimestampMixin):
     last_login_at: Mapped[datetime | None] = mapped_column(DATETIME(fsp=3))
     last_login_ip: Mapped[str] = mapped_column(String(64), default="")
 
+
+class MobileRefreshToken(Base, TimestampMixin):
+    """用户 App 的刷新令牌；按 family 轮换，库内只保存带服务端密钥的摘要。"""
+
+    __tablename__ = "mobile_refresh_tokens"
+    id: Mapped[str] = mapped_column(String(64), primary_key=True, default=lambda: gen_id("mrt"))
+    account_id: Mapped[str] = mapped_column(String(64), index=True)
+    device_id: Mapped[str] = mapped_column(String(64), index=True)
+    family_id: Mapped[str] = mapped_column(String(64), index=True)
+    token_hash: Mapped[str] = mapped_column(String(64), unique=True)
+    expires_at: Mapped[datetime] = mapped_column(DATETIME(fsp=3))
+    family_expires_at: Mapped[datetime] = mapped_column(DATETIME(fsp=3))
+    rotated_at: Mapped[datetime | None] = mapped_column(DATETIME(fsp=3))
+    revoked_at: Mapped[datetime | None] = mapped_column(DATETIME(fsp=3))
+    replaced_by_id: Mapped[str | None] = mapped_column(String(64))
+
+
 class CustomerProfile(Base, TimestampMixin):
     __tablename__ = "customer_profiles"
     account_id: Mapped[str] = mapped_column(String(64), primary_key=True)
@@ -52,6 +69,25 @@ class CustomerProfile(Base, TimestampMixin):
     remark: Mapped[str] = mapped_column(String(255), default="")
     last_channel_code: Mapped[str] = mapped_column(String(32), default="")
     last_active_at: Mapped[datetime | None] = mapped_column(DATETIME(fsp=3))
+
+
+class AccountDeletionRequest(Base, TimestampMixin):
+    """用户注销申请：每账号一条当前状态，7 天冷静期后由调度任务执行。
+
+    只记录流程状态和最短必要的说明；个人资料清理由既有隐私擦除处理器完成。
+    """
+
+    __tablename__ = "account_deletion_request"
+    account_id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    status: Mapped[str] = mapped_column(String(16), default="pending", index=True)
+    reason: Mapped[str] = mapped_column(String(255), default="")
+    requested_at: Mapped[datetime] = mapped_column(DATETIME(fsp=3), default=utcnow)
+    scheduled_for: Mapped[datetime] = mapped_column(DATETIME(fsp=3), default=utcnow, index=True)
+    cancelled_at: Mapped[datetime | None] = mapped_column(DATETIME(fsp=3), default=None)
+    completed_at: Mapped[datetime | None] = mapped_column(DATETIME(fsp=3), default=None)
+    blocked_reason: Mapped[str] = mapped_column(String(255), default="")
+    last_error: Mapped[str] = mapped_column(String(255), default="")
+
 
 class Role(Base, TimestampMixin):
     __tablename__ = "role"

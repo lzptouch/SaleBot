@@ -134,17 +134,28 @@ def cookie_names(client_app: str | None) -> tuple[str, str]:
 
 
 async def read_session(request: Request) -> dict[str, Any]:
+    authorization = request.headers.get("authorization", "")
+    bearer = authorization.removeprefix("Bearer ").strip() if authorization.startswith("Bearer ") else ""
+    if bearer:
+        from app.platform.identity.mobile_auth import ACCESS_PREFIX, load_mobile_access_session
+
+        if bearer.startswith(ACCESS_PREFIX):
+            mobile_session = await load_mobile_access_session(bearer)
+            if not mobile_session:
+                raise DomainError("AUTH_REQUIRED", "会话已失效，请重新登录", 401)
+            return mobile_session
     sid_name, _ = cookie_names(request.headers.get("x-client-app"))
     sid = request.cookies.get(sid_name) or request.cookies.get(settings.cookie_name)
-    if not sid and request.headers.get("authorization", "").startswith("Bearer "):
-        sid = request.headers["authorization"].removeprefix("Bearer ").strip()
+    if not sid and bearer:
+        # 兼容既有脚本的 Bearer-SID 用法；仍走 Cookie 会话的 CSRF 校验。
+        sid = bearer
     if not sid:
         raise DomainError("AUTH_REQUIRED", "请先登录", 401)
     raw = await redis_client.get(f"auth:sid:{sid}")
     if not raw:
         raise DomainError("AUTH_REQUIRED", "会话已失效，请重新登录", 401)
     data = json.loads(raw)
-    if request.method not in {"GET", "HEAD", "OPTIONS"} and request.url.path not in {
+    if data.get("kind") != "mobile_access" and request.method not in {"GET", "HEAD", "OPTIONS"} and request.url.path not in {
         "/api/v1/auth/login", "/api/v1/auth/mfa/verify", "/api/v1/auth/mfa/recovery",
         "/api/v1/mall/payments/callback",
     }:
@@ -228,11 +239,19 @@ async def revoke_account_sessions(account_id: str) -> int:
     if sids:
         await redis_client.delete(*(f"auth:sid:{sid}" for sid in sids))
     await redis_client.delete(f"auth:acct:{account_id}")
-    return len(sids)
+    from app.platform.identity.mobile_auth import revoke_all_mobile_sessions
+
+    mobile_families = await revoke_all_mobile_sessions(account_id)
+    return len(sids) + mobile_families
 
 
 async def logout_session(request: Request) -> None:
     session = getattr(request.state, "session", None) or await read_session(request)
+    if session.get("kind") == "mobile_access":
+        from app.platform.identity.mobile_auth import revoke_mobile_family
+
+        await revoke_mobile_family(str(session.get("family_id") or ""))
+        return
     sid = session["sid"]
     await redis_client.delete(f"auth:sid:{sid}")
     await redis_client.srem(f"auth:acct:{session['account_id']}", sid)

@@ -3,10 +3,11 @@ from __future__ import annotations
 import secrets
 from typing import Any
 
-from fastapi import APIRouter, Depends, Request
+from fastapi import APIRouter, Depends, Request, Response
 from fastapi.responses import JSONResponse
 
 from app.bootstrap.models import Account, CustomerProfile
+from app.platform.identity import lifecycle, mobile_auth
 from app.platform.identity.auth import (
     account_public,
     clear_auth_cookies,
@@ -16,14 +17,83 @@ from app.platform.identity.auth import (
     mfa_verify,
     permissions_for,
     read_session,
+    revoke_account_sessions,
     set_auth_cookies,
 )
-from app.platform.identity.service import change_password, login
+from app.platform.identity.service import authenticate_account, change_password, login
 from app.shared.db import SessionLocal
 from app.shared.errors import DomainError, ok
 from app.shared.redis_client import redis_client
 
 router = APIRouter(prefix="/api/v1/auth", tags=["认证"])
+
+
+@router.post("/mobile/login")
+async def mobile_login_endpoint(payload: dict[str, Any], request: Request, response: Response):
+    response.headers["Cache-Control"] = "no-store"
+    device_id = mobile_auth.normalize_device_id(payload.get("device_id"))
+    account, restricted = await authenticate_account(
+        str(payload.get("identifier") or ""),
+        str(payload.get("password") or ""),
+        request,
+        str(payload.get("mfa_code") or ""),
+        enforce_enrolled_mfa=True,
+    )
+    if account.primary_role != "user":
+        raise DomainError("MOBILE_USER_ONLY", "该账号不能登录用户 App", 403)
+    if restricted:
+        raise DomainError("MOBILE_MFA_SETUP_REQUIRED", "请先完成 MFA 绑定后再登录", 403)
+    return ok(await mobile_auth.issue_mobile_session(account, device_id))
+
+
+@router.post("/mobile/refresh")
+async def mobile_refresh_endpoint(payload: dict[str, Any], response: Response):
+    response.headers["Cache-Control"] = "no-store"
+    tokens = await mobile_auth.rotate_mobile_session(
+        str(payload.get("refresh_token") or ""),
+        payload.get("device_id"),
+    )
+    return ok(tokens)
+
+
+@router.post("/mobile/logout")
+async def mobile_logout_endpoint(request: Request, response: Response, account: Account = Depends(current_account)):
+    response.headers["Cache-Control"] = "no-store"
+    session = request.state.session
+    if session.get("kind") != "mobile_access":
+        raise DomainError("VALIDATION_ERROR", "当前不是移动会话", 400)
+    await mobile_auth.revoke_mobile_family(str(session.get("family_id") or ""))
+    return ok({"logged_out": True})
+
+
+@router.post("/mobile/revoke-all")
+async def mobile_revoke_all_endpoint(response: Response, account: Account = Depends(current_account)):
+    response.headers["Cache-Control"] = "no-store"
+    return ok({"revoked": await revoke_account_sessions(account.id)})
+
+
+@router.post("/mobile/password/request")
+async def mobile_password_reset_request(payload: dict[str, Any], request: Request):
+    """发送找回密码验证码；响应不区分账号是否存在。"""
+    ip = request.client.host if request.client else ""
+    return ok(
+        await lifecycle.request_password_reset(
+            str(payload.get("identifier") or ""),
+            ip=ip,
+        )
+    )
+
+
+@router.post("/mobile/password/reset")
+async def mobile_password_reset(payload: dict[str, Any]):
+    """使用绑定手机号验证码重置密码；成功后撤销该账号全部会话。"""
+    return ok(
+        await lifecycle.confirm_password_reset(
+            str(payload.get("identifier") or ""),
+            str(payload.get("code") or ""),
+            str(payload.get("new_password") or ""),
+        )
+    )
 
 
 @router.post("/login")
@@ -85,6 +155,28 @@ async def profile(payload: dict[str, Any], request: Request, account: Account = 
 async def password(payload: dict[str, Any], account: Account = Depends(current_account)):
     await change_password(account, payload.get("old_password", ""), payload.get("new_password", ""))
     return ok({"changed": True, "relogin_required": True})
+
+
+@router.get("/account/deletion")
+async def account_deletion_status(account: Account = Depends(current_account)):
+    return ok(await lifecycle.deletion_status(account.id))
+
+
+@router.post("/account/deletion")
+async def request_account_deletion(payload: dict[str, Any], account: Account = Depends(current_account)):
+    return ok(
+        await lifecycle.request_account_deletion(
+            account,
+            str(payload.get("password") or ""),
+            str(payload.get("reason") or ""),
+            str(payload.get("mfa_code") or ""),
+        )
+    )
+
+
+@router.post("/account/deletion/cancel")
+async def cancel_account_deletion(account: Account = Depends(current_account)):
+    return ok(await lifecycle.cancel_account_deletion(account))
 
 
 @router.post("/ws-ticket")

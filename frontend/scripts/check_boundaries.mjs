@@ -25,8 +25,13 @@ for (const file of files) {
   const src = readFileSync(file, "utf8");
 
   if (rel.startsWith("apps/")) {
-    if (/\bfetch\s*\(/.test(src)) violations.push(`${rel}: 禁止裸 fetch，请使用 @salebot/api-client`);
-    if (/\bnew\s+WebSocket\s*\(/.test(src)) violations.push(`${rel}: 禁止裸 new WebSocket，请使用 @salebot/ws-client`);
+    // 移动端无法使用浏览器版 api-client/ws-client；只允许受控传输适配目录直接使用原生网络原语。
+    const mobileTransport = rel.startsWith("apps/user-mobile/src/shared/api/")
+      || rel.startsWith("apps/user-mobile/src/shared/realtime/");
+    if (!mobileTransport) {
+      if (/\bfetch\s*\(/.test(src)) violations.push(`${rel}: 禁止裸 fetch，请使用共享网络适配层`);
+      if (/\bnew\s+WebSocket\s*\(/.test(src)) violations.push(`${rel}: 禁止裸 new WebSocket，请使用共享实时适配层`);
+    }
   }
   if (rel.startsWith("packages/ui/") && /@salebot\/(user|agent|reviewer|admin)-web/.test(src)) {
     violations.push(`${rel}: 共享 UI 包禁止依赖业务应用`);

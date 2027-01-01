@@ -10,19 +10,44 @@ from app.bootstrap.models import Order, OrderItem
 from app.modules.mall import states
 from app.modules.mall.models import MallAfterSaleLog, MallRefundOrder, MallRefundRequest
 from app.modules.mall.money import money
-from app.shared.db import SessionLocal, utcnow
+from app.shared.db import SessionLocal, gen_id, utcnow
 from app.shared.errors import DomainError
 from app.shared.serialization import model_dict
 
 TERMINAL_REAPPLY_STATUSES = {"rejected", "cancelled", "receipt_rejected"}
 
 
-def add_after_sale_log(db, request_id: str, action: str, *, note: str = "", operator_id: str = "", operator_role: str = "system", detail: dict[str, Any] | None = None) -> MallAfterSaleLog:
+_PUSH_TEXT: dict[str, tuple[str, str]] = {
+    "approved": ("售后申请已批准", "点击查看后续处理"),
+    "rejected": ("售后申请被拒绝", "点击查看商家说明"),
+    "received": ("退货已签收", "商家已确认收到退货，正在处理退款"),
+    "receipt_rejected": ("退货被拒绝签收", "点击查看商家说明"),
+    "refunded": ("退款已完成", "点击查看退款详情"),
+}
+
+
+async def add_after_sale_log(db, request_id: str, action: str, *, note: str = "", operator_id: str = "", operator_role: str = "system", detail: dict[str, Any] | None = None) -> MallAfterSaleLog:
+    row_id = gen_id("maslog")
     row = MallAfterSaleLog(
-        request_id=request_id, action=action[:32], note=note[:255],
+        id=row_id, request_id=request_id, action=action[:32], note=note[:255],
         operator_id=operator_id[:64], operator_role=operator_role[:16], detail=detail,
     )
     db.add(row)
+    if action in _PUSH_TEXT and operator_role != "user":
+        request = await db.get(MallRefundRequest, request_id)
+        if request is not None:
+            from app.platform.push import service as mobile_push
+
+            title, body = _PUSH_TEXT[action]
+            await mobile_push.enqueue_push(
+                account_id=request.account_id,
+                category="after_sale",
+                title=title,
+                body=body,
+                deep_link=f"/after-sales/{request.id}",
+                dedup_key=f"after-sale:{row_id}",
+                db=db,
+            )
     return row
 
 
@@ -87,7 +112,7 @@ async def submit_return_logistics(account_id: str, request_id: str, payload: dic
             request.return_company_code = company
             request.return_tracking_no = tracking
             request.logistics_no = tracking
-            add_after_sale_log(db, request.id, "return_logistics", note=f"填写退货物流：{resolved_name or company} {tracking}", operator_id=account_id, operator_role="user", detail={"company_code": company, "company_name": resolved_name, "tracking_no": tracking})
+            await add_after_sale_log(db, request.id, "return_logistics", note=f"填写退货物流：{resolved_name or company} {tracking}", operator_id=account_id, operator_role="user", detail={"company_code": company, "company_name": resolved_name, "tracking_no": tracking})
             await db.flush()
             return model_dict(request)
 
@@ -106,7 +131,7 @@ async def reject_receipt(request_id: str, note: str = "", actor_id: str = "admin
             refund._assert("receipt_rejected", request.status)
             request.status = "receipt_rejected"
             request.operator_note = note[:255] or request.operator_note
-            add_after_sale_log(db, request.id, "receipt_rejected", note=note or "拒绝收货", operator_id=actor_id, operator_role=actor_role)
+            await add_after_sale_log(db, request.id, "receipt_rejected", note=note or "拒绝收货", operator_id=actor_id, operator_role=actor_role)
             await db.flush()
             return model_dict(request)
 
@@ -156,7 +181,7 @@ async def reapply_request(account_id: str, request_id: str) -> dict[str, Any]:
             )
             db.add(new)
             await db.flush()
-            add_after_sale_log(db, new.id, "applied", note=f"再次申请，来源 {old.refund_no}", operator_id=account_id, operator_role="user", detail={"reapplied_from": old.id})
+            await add_after_sale_log(db, new.id, "applied", note=f"再次申请，来源 {old.refund_no}", operator_id=account_id, operator_role="user", detail={"reapplied_from": old.id})
             return model_dict(new)
 
 
@@ -190,7 +215,7 @@ async def fail_refund_order(refund_order_id: str, reason: str, actor_id: str = "
                 raise DomainError("MALL_REFUND_ORDER_INVALID", "已成功的退款流水不能标记失败", 409)
             row.status = "failed"
             row.failure_reason = (reason or "渠道退款失败")[:255]
-            add_after_sale_log(db, row.request_id, "refund_failed", note=row.failure_reason, operator_id=actor_id, operator_role=actor_role, detail={"refund_order_id": row.id})
+            await add_after_sale_log(db, row.request_id, "refund_failed", note=row.failure_reason, operator_id=actor_id, operator_role=actor_role, detail={"refund_order_id": row.id})
             await db.flush()
             data = model_dict(row)
             data["amount"] = float(row.amount or 0)

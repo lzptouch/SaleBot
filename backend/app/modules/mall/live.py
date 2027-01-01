@@ -100,10 +100,10 @@ async def save_room(payload: dict[str, Any], room_id: str = "") -> dict[str, Any
                 row = MallLiveRoom(title=title)
                 db.add(row)
             row.title = title[:128]
-            row.cover_url = str(payload.get("cover_url") or (row.cover_url if row else ""))[:512]
-            row.room_id = str(payload.get("room_id") or (row.room_id if row else ""))[:128]
-            row.room_url = str(payload.get("room_url") or (row.room_url if row else ""))[:512]
-            row.anchor_name = str(payload.get("anchor_name") or (row.anchor_name if row else ""))[:64]
+            row.cover_url = str(payload.get("cover_url") or row.cover_url or "")[:512]
+            row.room_id = str(payload.get("room_id") or row.room_id or "")[:128]
+            row.room_url = str(payload.get("room_url") or row.room_url or "")[:512]
+            row.anchor_name = str(payload.get("anchor_name") or row.anchor_name or "")[:64]
             row.starts_at = starts_at
             row.ends_at = ends_at
             row.status = str(payload.get("status") or row.status or "on")

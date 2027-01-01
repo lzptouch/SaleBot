@@ -62,6 +62,35 @@ jobs:
       - name: 类型检查与生产构建
         run: npm run build -w @salebot/${{ matrix.app }}
 
+  mobile:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: |
+            frontend/package-lock.json
+            frontend/apps/user-mobile/package-lock.json
+      - name: 安装共享测试工具
+        working-directory: frontend
+        run: npm ci --no-audit --no-fund
+      - name: 手机端客户端单元测试
+        working-directory: frontend
+        run: npm run test:mobile
+      - name: 安装手机端独立依赖
+        working-directory: frontend/apps/user-mobile
+        run: npm ci --no-audit --no-fund
+      - name: 手机端类型检查
+        working-directory: frontend/apps/user-mobile
+        run: npm run typecheck
+      - name: 手机端 Web 产物构建
+        working-directory: frontend/apps/user-mobile
+        env:
+          EXPO_NO_TELEMETRY: "1"
+        run: npm run build:web
+
   quality-gates:
     runs-on: ubuntu-latest
     defaults:

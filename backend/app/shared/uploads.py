@@ -18,7 +18,8 @@ UPLOAD_DIR = BACKEND_DIR / "data" / "uploads"
 
 
 def public_base_url() -> str:
-    return os.getenv("APP_PUBLIC_BASE_URL", "http://127.0.0.1:8100").rstrip("/")
+    # 未显式配置时跟随当前 API 端口，避免本地换端口后签名图片仍指向 8100。
+    return (os.getenv("APP_PUBLIC_BASE_URL") or f"http://127.0.0.1:{settings.app_port}").rstrip("/")
 
 
 def _upload_signature(file_path: str, expires: int) -> str:

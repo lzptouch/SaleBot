@@ -21,6 +21,54 @@ from app.shared.ws import manager, ws_event
 
 logger = logging.getLogger("salebot.mall.notify")
 
+_ORDER_PUSH_TITLES = {
+    "order_paid": "订单支付成功",
+    "order_shipped": "订单已发货",
+    "order_refunded": "退款处理完成",
+    "order_cancelled": "订单已取消",
+}
+
+
+async def _enqueue_push_for_message(db, row: UserMessage, *, category: str, kind: str, payload: dict[str, Any] | None) -> None:
+    """站内消息写入同事务时排入最小化推送事件；营销需单独偏好。"""
+    from app.platform.push import service as mobile_push
+
+    data = payload or {}
+    push_category = ""
+    title = "SaleBot 通知"
+    body = "点击查看详情"
+    deep_link = "/messages"
+    if category == "promotion":
+        push_category = "marketing"
+        title = "SaleBot 优惠活动"
+        body = "点击查看活动详情"
+        deep_link = str(data.get("link") or data.get("deep_link") or "/messages/inbox/promotion")
+    elif category == "system":
+        if kind.startswith("order_"):
+            if kind not in _ORDER_PUSH_TITLES:
+                return
+            push_category = "order"
+            title = _ORDER_PUSH_TITLES[kind]
+            body = "点击查看订单详情"
+            order_id = str(data.get("order_id") or "")
+            deep_link = f"/orders/{order_id}" if order_id else "/orders"
+        else:
+            push_category = "system"
+            title = "系统通知"
+            body = "点击查看新通知"
+            deep_link = str(data.get("deep_link") or data.get("link") or "/messages/inbox/system")
+    else:
+        return
+    await mobile_push.enqueue_push(
+        account_id=row.account_id,
+        category=push_category,
+        title=title,
+        body=body,
+        deep_link=deep_link,
+        dedup_key=f"user-message:{row.id}",
+        db=db,
+    )
+
 
 async def user_account_ids() -> list[str]:
     """枚举所有用户角色账号（全量推送对象）。"""
@@ -74,6 +122,7 @@ async def push_user_message(
             )
             db.add(row)
             await db.flush()
+            await _enqueue_push_for_message(db, row, category=category, kind=kind, payload=safe_payload)
             data = {
                 **model_dict(row),
                 "payload": safe_payload,
@@ -136,6 +185,7 @@ async def fanout_message(
             if pending:
                 await db.flush()
                 for account_id, row in pending:
+                    await _enqueue_push_for_message(db, row, category=category, kind=kind, payload=safe_payload)
                     delivered.append(
                         {
                             "message_id": row.id,

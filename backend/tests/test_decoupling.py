@@ -72,6 +72,7 @@ def test_default_jobs_registration_is_idempotent_and_ordered() -> None:
         "mall_repurchase_remind",
         "hot_product_daily",
         "outbox_consumer",
+        "account_deletion",
     ]
     scheduler.clear_jobs()
 

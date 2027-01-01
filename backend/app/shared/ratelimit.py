@@ -37,10 +37,18 @@ _EXEMPT_PREFIXES = (
 )
 
 # 登录等预认证端点恒按 IP 计数：登录会轮换会话 Cookie，按 sid 计数会被绕过（W4 修复）
-_IP_ONLY_PREFIXES = ("/api/v1/auth/login",)
+_IP_ONLY_PREFIXES = (
+    "/api/v1/auth/login",
+    "/api/v1/auth/mobile/login",
+    "/api/v1/auth/mobile/password/request",
+    "/api/v1/auth/mobile/password/reset",
+)
 
 _RULES: list[tuple[str, int]] = [
     ("/api/v1/auth/login", settings.rate_limit_login_per_minute),
+    ("/api/v1/auth/mobile/login", settings.rate_limit_login_per_minute),
+    ("/api/v1/auth/mobile/password/request", settings.rate_limit_login_per_minute),
+    ("/api/v1/auth/mobile/password/reset", settings.rate_limit_login_per_minute),
 ]
 
 DEFAULT_LIMIT = settings.rate_limit_per_minute

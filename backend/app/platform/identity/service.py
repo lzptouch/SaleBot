@@ -14,6 +14,7 @@ from app.platform.identity.auth import (
     create_session,
     hash_password,
     mfa_required,
+    mfa_verify,
     permissions_for,
     revoke_account_sessions,
     verify_password,
@@ -32,7 +33,20 @@ async def find_account(identifier: str) -> Account | None:
         return result.scalar_one_or_none()
 
 
-async def login(identifier: str, password: str, request: Request, mfa_code: str = "") -> dict[str, Any]:
+async def authenticate_account(
+    identifier: str,
+    password: str,
+    request: Request,
+    mfa_code: str = "",
+    *,
+    enforce_enrolled_mfa: bool = False,
+) -> tuple[Account, bool]:
+    """校验账号密码与 MFA，不创建浏览器 Cookie 会话。
+
+    Web 登录保持原有策略：仅对强制 MFA 的内部角色要求验证码。
+    移动端传入 ``enforce_enrolled_mfa=True``，普通用户只要已经绑定 MFA 就必须验证。
+    返回值第二项表示“尚未绑定强制 MFA 的受限账号”（现有 Web 流程继续使用）。
+    """
     account = await find_account(identifier)
     if not account:
         raise DomainError("AUTH_INVALID_CREDENTIALS", "账号或密码错误", 401)
@@ -56,11 +70,13 @@ async def login(identifier: str, password: str, request: Request, mfa_code: str 
         else:
             if not mfa_code:
                 raise DomainError("AUTH_MFA_REQUIRED", "请输入 MFA 动态验证码", 401, {"mfa_required": True})
-            from app.platform.identity.auth import mfa_verify
-
-
             if not mfa_verify(account, mfa_code):
                 raise DomainError("AUTH_MFA_INVALID", "MFA 验证码错误", 401)
+    elif enforce_enrolled_mfa and account.mfa_enabled:
+        if not mfa_code:
+            raise DomainError("AUTH_MFA_REQUIRED", "请输入 MFA 动态验证码", 401, {"mfa_required": True})
+        if not mfa_verify(account, mfa_code):
+            raise DomainError("AUTH_MFA_INVALID", "MFA 验证码错误", 401)
     account.failed_count = 0
     account.locked_until = None
     account.last_login_at = utcnow()
@@ -68,6 +84,11 @@ async def login(identifier: str, password: str, request: Request, mfa_code: str 
     async with SessionLocal() as db:
         db.add(account)
         await db.commit()
+    return account, restricted
+
+
+async def login(identifier: str, password: str, request: Request, mfa_code: str = "") -> dict[str, Any]:
+    account, restricted = await authenticate_account(identifier, password, request, mfa_code)
     sid, csrf = await create_session(account, request)
     if restricted:
         import json
@@ -198,17 +219,25 @@ async def reset_password(account_id: str) -> str:
     return temp
 
 
+def validate_password_strength(new_password: str) -> None:
+    """用户端密码策略：至少 10 位且包含数字。"""
+    if len(new_password) < 10 or sum(c.isdigit() for c in new_password) == 0:
+        raise DomainError("VALIDATION_ERROR", "新密码至少 10 位且包含数字", 422)
+
+
 async def change_password(account: Account, old_password: str, new_password: str) -> None:
     if not verify_password(old_password, account.password_hash):
         raise DomainError("AUTH_INVALID_CREDENTIALS", "原密码错误", 401)
-    if len(new_password) < 10 or sum(c.isdigit() for c in new_password) == 0:
-        raise DomainError("VALIDATION_ERROR", "新密码至少 10 位且包含数字", 422)
+    validate_password_strength(new_password)
     account.password_hash = hash_password(new_password)
     account.must_change_password = False
     async with SessionLocal() as db:
         db.add(account)
         await db.commit()
     await revoke_account_sessions(account.id)
+    from app.platform.audit.service import audit
+
+    await audit(account.id, account.primary_role, "account.password_changed", "account", account.id)
 
 
 async def list_accounts(role: str = "", status: int | None = None, q: str = "", page: int = 1, page_size: int = 50) -> dict[str, Any]:
