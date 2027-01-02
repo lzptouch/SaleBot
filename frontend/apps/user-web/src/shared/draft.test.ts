@@ -1,5 +1,14 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { clearDraft, createDraftBinding, loadDraft, saveDraft } from "./draft";
+import {
+  DRAFT_TTL_MS,
+  clearDraft,
+  createDraftBinding,
+  deleteDraftsByPrefix,
+  listDraftKeys,
+  loadDraft,
+  saveDraft,
+  sweepDrafts,
+} from "./draft";
 
 describe("draft storage（无 IndexedDB 时降级内存态）", () => {
   beforeEach(() => {
@@ -57,5 +66,27 @@ describe("draft storage（无 IndexedDB 时降级内存态）", () => {
     await Promise.resolve();
     expect(loaded).toBeNull();
     binding.dispose();
+  });
+
+  it("草稿超过 TTL 后读取自动清除", async () => {
+    vi.setSystemTime(new Date("2027-01-01T00:00:00Z"));
+    const key = "user:ttl-user:sales:ttl-thread";
+    await saveDraft(key, "过期草稿");
+    vi.setSystemTime(new Date(Date.now() + DRAFT_TTL_MS + 1));
+    expect(await loadDraft(key)).toBe("");
+    expect(await listDraftKeys("user:ttl-user:")).not.toContain(key);
+  });
+
+  it("按账号前缀清理草稿，不影响其他账号并清除旧格式键", async () => {
+    const ownKey = "user:clear-user:sales:clear-thread";
+    const otherKey = "user:keep-user:sales:clear-thread";
+    await saveDraft(ownKey, "自己的草稿");
+    await saveDraft(otherKey, "别人的草稿");
+    await saveDraft("service:legacy-session", "旧格式草稿");
+    expect(await deleteDraftsByPrefix("user:clear-user:")).toBe(1);
+    expect(await loadDraft(ownKey)).toBe("");
+    expect(await loadDraft(otherKey)).toBe("别人的草稿");
+    expect(await sweepDrafts()).toBeGreaterThanOrEqual(1);
+    expect(await loadDraft("service:legacy-session")).toBe("");
   });
 });

@@ -282,10 +282,35 @@ async def confirm_receipt(request_id: str, note: str = "", *, actor_id: str = "a
 
 
 async def _channel_refund(order: Order, payment: Payment | None, amount: Any, refund_no: str) -> dict[str, Any]:
-    """渠道退款适配：余额已由钱包退回；其余渠道走沙箱，真实渠道可在本函数接入。
+    """渠道退款适配：余额已由钱包退回；真实微信支付提交原路退款；其余开发沙箱渠道走模拟成功。
 
     抛异常表示渠道退款失败，调用方记录 failed 流水后可重试，不会重复入账。
     """
+    if order.pay_method == "wechat_pay" or (payment is not None and payment.channel == "wechat_pay"):
+        from app.modules.mall import wechat_pay
+
+        if payment is None or not payment.provider_txn_id:
+            raise DomainError("MALL_PAYMENT_NOT_FOUND", "原微信支付流水不存在，无法退款", 409)
+        result = await wechat_pay.get_client().create_refund(
+            out_refund_no=refund_no,
+            out_trade_no=order.order_no,
+            refund_fen=wechat_pay.money_to_fen(amount),
+            total_fen=wechat_pay.money_to_fen(payment.amount),
+            reason="SaleBot售后退款",
+        )
+        status = str(result.get("status") or "").upper()
+        refund_id = str(result.get("refund_id") or "")
+        if status == "SUCCESS":
+            return {"success": True, "channel_refund_no": refund_id or refund_no, "amount": str(money(amount)), "status": status}
+        if status in {"PROCESSING", ""}:
+            return {
+                "success": True,
+                "pending": True,
+                "channel_refund_no": refund_id or refund_no,
+                "amount": str(money(amount)),
+                "status": status or "PROCESSING",
+            }
+        return {"success": False, "message": str(result.get("message") or f"微信退款状态异常：{status}")}
     return {"success": True, "channel_refund_no": f"SANDBOX-{refund_no}", "amount": str(money(amount)), "order_no": order.order_no}
 
 
@@ -363,7 +388,7 @@ async def _attempt_refund(db, request: MallRefundRequest, *, existing: MallRefun
 
     幂等：退款流水 request_id 幂等键唯一 + 钱包 ref_id 幂等 + 售后单状态已 refunded 时直接返回。
     """
-    from app.modules.mall import after_sale, distribution, fulfillment
+    from app.modules.mall import after_sale
 
     order = await db.get(Order, request.order_id)
     if not order:
@@ -401,6 +426,26 @@ async def _attempt_refund(db, request: MallRefundRequest, *, existing: MallRefun
                 db, order.account_id, amount, reason="refund", ref_id=f"refund:{request.id}",
             )
         channel_result = await _channel_refund(order, payment, amount, refund_order.refund_no)
+        if channel_result.get("pending"):
+            refund_order.status = "processing"
+            refund_order.channel_refund_no = str(channel_result.get("channel_refund_no") or "")[:128]
+            refund_order.next_retry_at = utcnow() + timedelta(minutes=2)
+            refund_order.raw_payload = {
+                "order_no": order.order_no,
+                "amount": str(amount),
+                "channel": channel_result.get("status") or "PROCESSING",
+            }
+            await after_sale.add_after_sale_log(
+                db,
+                request.id,
+                "refund_processing",
+                note="微信退款已提交，等待渠道结果",
+                operator_id=actor_id,
+                operator_role=actor_role,
+                detail={"refund_order_id": refund_order.id},
+            )
+            await db.flush()
+            return refund_order
         if not channel_result.get("success", True):
             raise RuntimeError(str(channel_result.get("message") or "渠道退款失败"))
     except Exception as exc:  # noqa: BLE001 - 渠道失败保留售后状态并记录流水等待重试
@@ -410,7 +455,36 @@ async def _attempt_refund(db, request: MallRefundRequest, *, existing: MallRefun
         await after_sale.add_after_sale_log(db, request.id, "refund_failed", note=refund_order.failure_reason, operator_id=actor_id, operator_role=actor_role, detail={"refund_order_id": refund_order.id})
         await db.flush()
         return refund_order
-    was_received = request.status == "received"
+    return await _finalize_refund(
+        db,
+        order=order,
+        payment=payment,
+        request=request,
+        refund_order=refund_order,
+        amount=amount,
+        actor_id=actor_id,
+        actor_role=actor_role,
+        channel_result=channel_result,
+        was_received=request.status == "received",
+    )
+
+
+async def _finalize_refund(
+    db: Any,
+    *,
+    order: Order,
+    payment: Payment | None,
+    request: MallRefundRequest,
+    refund_order: MallRefundOrder,
+    amount: Any,
+    actor_id: str,
+    actor_role: str,
+    channel_result: dict[str, Any],
+    was_received: bool,
+) -> MallRefundOrder:
+    """渠道确认退款成功后，原子推进售后、订单金额与退款流水投影。"""
+    from app.modules.mall import after_sale, distribution, fulfillment
+
     refund_order.status = "success"
     refund_order.channel_refund_no = str(channel_result.get("channel_refund_no") or "")[:128]
     refund_order.next_retry_at = None
@@ -443,6 +517,66 @@ async def _attempt_refund(db, request: MallRefundRequest, *, existing: MallRefun
     await after_sale.add_after_sale_log(db, request.id, "refunded", note=f"退款成功 {amount}", operator_id=actor_id, operator_role=actor_role, detail={"refund_order_id": refund_order.id, "amount": float(amount)})
     await db.flush()
     return refund_order
+
+
+async def settle_wechat_refund_callback(
+    out_refund_no: str,
+    refund_status: str,
+    *,
+    channel_refund_no: str = "",
+    amount: Any = None,
+) -> dict[str, Any]:
+    """处理微信退款异步结果；仅渠道 SUCCESS 才推进售后为已退款。"""
+    from app.modules.mall import after_sale
+
+    status = str(refund_status or "").upper()
+    async with SessionLocal() as db:
+        async with db.begin():
+            refund_order = await db.scalar(
+                select(MallRefundOrder).where(MallRefundOrder.refund_no == out_refund_no).with_for_update()
+            )
+            if refund_order is None:
+                return {"ignored": True, "refund_no": out_refund_no}
+            if refund_order.status == "success":
+                return {"idempotent": True, "refund_no": out_refund_no, "status": "success"}
+            request = await db.get(MallRefundRequest, refund_order.request_id)
+            order = await db.get(Order, refund_order.order_id)
+            if request is None or order is None:
+                raise DomainError("MALL_REFUND_NOT_FOUND", "退款单或订单不存在", 404)
+            if amount is not None and money(amount) != money(refund_order.amount):
+                raise DomainError("MALL_REFUND_AMOUNT_MISMATCH", "退款回调金额与退款单不一致", 409)
+            if status == "SUCCESS":
+                if refund_order.status != "processing":
+                    raise DomainError("MALL_REFUND_INVALID", f"退款流水状态为 {refund_order.status}，不可确认", 409)
+                payment = await db.get(Payment, refund_order.payment_id) if refund_order.payment_id else None
+                completed = await _finalize_refund(
+                    db,
+                    order=order,
+                    payment=payment,
+                    request=request,
+                    refund_order=refund_order,
+                    amount=money(refund_order.amount),
+                    actor_id="system",
+                    actor_role="system",
+                    channel_result={"channel_refund_no": channel_refund_no or refund_order.channel_refund_no},
+                    was_received=request.status == "received",
+                )
+                return {"refund_no": out_refund_no, "status": completed.status, "idempotent": False}
+            if status in {"ABNORMAL", "CLOSED"}:
+                refund_order.status = "failed"
+                refund_order.failure_reason = f"微信退款状态：{status}"
+                refund_order.next_retry_at = utcnow() + timedelta(minutes=5)
+                await after_sale.add_after_sale_log(
+                    db,
+                    request.id,
+                    "refund_failed",
+                    note=refund_order.failure_reason,
+                    operator_id="system",
+                    operator_role="system",
+                    detail={"refund_order_id": refund_order.id, "refund_status": status},
+                )
+                return {"refund_no": out_refund_no, "status": "failed"}
+            return {"refund_no": out_refund_no, "status": status.lower()}
 
 
 async def _execute_refund(db, request: MallRefundRequest) -> None:

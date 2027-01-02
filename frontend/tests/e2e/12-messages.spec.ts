@@ -54,16 +54,16 @@ test("用户端消息中心：系统消息全部已读与旧链接兼容", async
   await expect(page).toHaveURL(/tab=promotion/);
 });
 
-test("用户端旧路由仍可用：/sales 与 /service 未失效", async ({ page }) => {
+test("用户端旧路由重定向：/sales 与 /service 统一进入消息中心", async ({ page }) => {
   page.on("pageerror", (error) => console.log("PAGE ERROR", error.message));
   await login(page, USER_BASE, "user01", "User@123456");
 
   await page.goto(`${USER_BASE}/sales`);
-  await expect(page).toHaveURL(/\/sales/);
+  await expect(page).toHaveURL(/\/messages\?.*tab=promotion.*view=sales/);
   await expectText(page, "销售顾问");
   await expect(page.locator(".message-composer textarea").first()).toBeVisible();
 
   await page.goto(`${USER_BASE}/service`);
-  await expect(page).toHaveURL(/\/service/);
-  await expectText(page, "我的会话");
+  await expect(page).toHaveURL(/\/messages\?.*tab=service/);
+  await expectText(page, "售后客服消息");
 });

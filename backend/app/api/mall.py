@@ -415,6 +415,8 @@ async def pay_order(
     method = str(payload.get("method") or "").strip()
     if method not in PAY_METHODS:
         raise DomainError("VALIDATION_ERROR", f"不支持的支付方式：{method}", 422)
+    if method == "wechat_pay":
+        raise DomainError("MALL_WECHAT_PAY_CHANNEL_REQUIRED", "微信小程序支付请使用小程序支付接口", 409)
     return ok(
         await checkout.pay_order(
             account.id,
@@ -661,7 +663,10 @@ async def pay_methods(
 ):
     if scene not in {"order", "recharge"}:
         raise DomainError("VALIDATION_ERROR", "scene 只能是 order / recharge", 422)
-    return ok({"items": await mall_settings.get_pay_methods(scene=scene, enabled_only=True)})
+    items = await mall_settings.get_pay_methods(scene=scene, enabled_only=True)
+    if settings.env == "prod":
+        items = [item for item in items if item.get("code") not in {"mock", "wechat", "alipay"}]
+    return ok({"items": [item for item in items if item.get("code") != "wechat_pay"]})
 
 
 @router.get("/recharge/templates")

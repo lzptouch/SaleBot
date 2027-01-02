@@ -1,0 +1,229 @@
+version: 1
+
+# 数据归属与存储分类的唯一机器可读清单。
+# 规则：每个 MySQL 表、Mongo 集合只能出现在一个归属分类中；
+# 新增表/集合必须同步更新本文件，否则 quality-gates 的数据分类检查失败。
+# 本地存储只记录应用自管的持久化键；HTTP 缓存与内存缓存不计入。
+
+classes:
+  user_private:
+    description: 归属于某个终端用户的数据；本人和按职责授权的运营人员可访问，纳入隐私导出/擦除。
+    mysql:
+      - accounts
+      - customer_profiles
+      - account_deletion_request
+      - mobile_refresh_tokens
+      - privacy_consent_receipt
+      - mobile_device
+      - mobile_notification_preference
+      - mobile_push_delivery
+      - service_sessions
+      - service_messages
+      - handoff_tasks
+      - queue_entries
+      - handoff_events
+      - csat_responses
+      - csat_summary
+      - ticket
+      - ticket_comment
+      - offline_message
+      - sales_candidates
+      - sales_quotes
+      - sales_followups
+      - sales_appointments
+      - image_analysis
+      - image_request_logs
+      - image_response_logs
+      - cart_item
+      - order
+      - order_item
+      - payment
+      - mall_address
+      - mall_user_coupon
+      - mall_favorite
+      - mall_review
+      - mall_product_comment_image
+      - mall_content_security_check
+      - mall_refund_request
+      - mall_refund_order
+      - mall_delivery
+      - mall_after_sale_log
+      - mall_verification
+      - account_balance
+      - mall_account_log
+      - mall_point_account
+      - mall_point_flow
+      - mall_recharge_order
+      - mall_member_profile
+      - mall_withdraw_account
+      - mall_withdraw_request
+      - mall_withdraw_log
+      - mall_distribution_member
+      - mall_distribution_apply
+      - mall_distribution_relation
+      - mall_distribution_order_goods
+      - mall_sign_record
+      - mall_luckdraw_record
+      - mall_team_found
+      - mall_team_follow
+      - mall_bargain_launch
+      - mall_bargain_knife
+      - mall_user_auth
+      - user_message
+    mongo:
+      - conversations
+      - sales_messages
+      - memory_events
+      - memory_facts
+      - memory_summaries
+      - events
+      - unified_facts
+      - user_facts
+      - message_feedback
+    redis:
+      - "auth:sid:*"
+      - "auth:acct:*"
+      - "auth:ws-ticket:*"
+      - "mfa:recovery:*"
+      - "events:stream:*"
+      - "events:stream:dedup:*"
+      - "mall:search_history:*"
+      - "mall:browse:*"
+      - "sb:image:analysis:*"
+      - "sb:image:failcd:*"
+    files:
+      - backend/data/uploads 下的用户聊天、评价、售后、图像原图与附件
+
+  ops_restricted:
+    description: 运营、审计、评测或遥测数据；不是面向用户的业务事实，只能由授权角色访问，按最小化/脱敏/保留期处理。
+    mysql:
+      - agent_session_history
+      - assignment_records
+      - audit_log
+      - dashboard_snapshot
+      - monitor_metric
+      - notes
+      - outbox_event
+      - mall_order_log
+      - mall_notify_log
+      - mall_print_log
+      - mall_reconcile_diff
+      - mall_sms_log
+      - mall_selffetch_verifier
+    mongo:
+      - vision_annotations
+      - eval_cases
+      - eval_runs
+      - eval_results
+      - compliance_reviews
+      - llm_usage
+      - client_errors
+      - web_vitals
+      - uploaded_files
+
+  system_public:
+    description: 系统定义、公共内容、配置与能力开关；不属于某个终端用户。
+    mysql:
+      - csat_survey
+      - help_articles
+      - mall_activity_area
+      - mall_activity_area_item
+      - mall_ad
+      - mall_ad_position
+      - mall_article
+      - mall_banner
+      - mall_bargain
+      - mall_brand
+      - mall_category
+      - mall_coupon
+      - mall_cron_job
+      - mall_decoration
+      - mall_decoration_item
+      - mall_distribution_goods
+      - mall_distribution_level
+      - mall_express_company
+      - mall_face_sheet_sender
+      - mall_face_sheet_template
+      - mall_file
+      - mall_file_category
+      - mall_freight_rule
+      - mall_freight_template
+      - mall_hot_search
+      - mall_live_goods
+      - mall_live_room
+      - mall_luckdraw_prize
+      - mall_member_level
+      - mall_message_template
+      - mall_policy
+      - mall_printer
+      - mall_product_spec
+      - mall_product_spec_value
+      - mall_recharge_template
+      - mall_recommend
+      - mall_seckill_item
+      - mall_seckill_session
+      - mall_selffetch_shop
+      - mall_sign_rule
+      - mall_supplier
+      - mall_team_activity
+      - permission
+      - personas
+      - product
+      - product_sku
+      - role
+      - role_permissions
+      - system_config
+      - system_notice
+    mongo:
+      - persona_speech_examples
+
+  system_secret:
+    description: 系统与用户安全凭据；不得进入普通导出、日志或浏览器业务存储。
+    mysql: []
+    mongo: []
+
+local_storage:
+  user_web:
+    - key: "cookie:salebot_sid_user"
+      type: cookie
+      owner: user_private
+      content: 当前用户端会话标识（HttpOnly）
+    - key: "cookie:salebot_csrf_user"
+      type: cookie
+      owner: user_private
+      content: 当前用户端 CSRF 标识（非 HttpOnly）
+    - key: "indexeddb:salebot-draft/drafts"
+      type: indexeddb
+      owner: user_private
+      content: 未发送的聊天草稿
+      ttl_ms: 604800000
+    - key: "sessionstorage:mall:buy-now"
+      type: session_storage
+      owner: user_private
+      content: 立即购买的商品规格与数量（不含价格/地址）
+  user_mobile:
+    - key: "securestore:salebot.mobile.session"
+      type: secure_store
+      owner: user_private
+      content: 移动端 access/refresh 令牌与过期时间
+    - key: "securestore:salebot.mobile.device_id"
+      type: secure_store
+      owner: user_private
+      content: 随机安装标识（UUID）
+    - key: "securestore:salebot.mobile.privacy_consent"
+      type: secure_store
+      owner: user_private
+      content: 隐私政策版本与同意时间
+  staff_web:
+    - key: "cookie:salebot_sid_agent"
+      type: cookie
+      owner: user_private
+      content: 客服端会话标识
+    - key: "cookie:salebot_sid_reviewer"
+      type: cookie
+      owner: user_private
+      content: 审核端会话标识
+    - key: "cookie:salebot_sid_admin"
+      type: cookie
+      owner: user_private
+      content: 管理端会话标识

@@ -69,9 +69,8 @@ export function AssignmentPage() {
         { key: "mode", label: "方式" },
         { key: "result", label: "结果", render: (row) => <Status value={row.result} /> },
         { key: "policy_version", label: "策略版本" },
-        { key: "scores", label: "打分快照", render: (row) => <Json value={row.scores} /> },
+        { key: "scores", label: "打分快照", render: (row) => <Json value={row.scores} compact /> },
       ]} />}
     </Card>
   </Page>;
 }
-

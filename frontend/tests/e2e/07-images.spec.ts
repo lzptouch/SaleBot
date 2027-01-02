@@ -4,12 +4,13 @@ import { login, nav } from "./helpers";
 const USER = "http://localhost:5273";
 const ADMIN = "http://localhost:5276";
 
-test("用户端：图像分析已整合进会话，侧栏无独立入口且 /images 回退首页", async ({ page }) => {
+test("用户端：图像分析已整合进会话，侧栏无独立入口且 /images 回退商城首页", async ({ page }) => {
   await login(page, USER, "user01", "User@123456");
   await expect(page.getByRole("link", { name: "图像分析", exact: true })).toHaveCount(0);
   await expect(page.getByRole("link", { name: "消息中心", exact: true })).toBeVisible();
   await page.goto(`${USER}/images`);
-  await expect(page).toHaveURL(`${USER}/`);
+  await expect(page).toHaveURL(`${USER}/mall`);
+  await expect(page.locator(".mall-carousel").first()).toBeVisible();
 });
 
 test("管理端：图像记录、图像日志、图像监控三页可达", async ({ page }) => {

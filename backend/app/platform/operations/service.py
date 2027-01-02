@@ -20,12 +20,10 @@ from app.bootstrap.models import (
     DashboardSnapshot,
     HandoffTask,
     Note,
-    OfflineMessage,
     Order,
     OrderItem,
     Product,
     SalesCandidate,
-    ServiceMessage,
     ServiceSession,
     SystemConfig,
     SystemNotice,
@@ -62,13 +60,23 @@ async def create_ticket(account: Account, payload: dict[str, Any]) -> Ticket:
     if not title:
         raise DomainError("VALIDATION_ERROR", "工单标题必填", 422)
     priority = payload.get("priority", "normal")
+    content = payload.get("content", "")
+    if account.primary_role == "user":
+        from app.modules.mall import content_security
+
+        if await content_security.enabled():
+            await content_security.require_text(
+                account.id,
+                f"{title}\n{content}",
+                business_type="ticket",
+            )
     ticket = Ticket(
         domain=payload.get("domain", "service"),
         ref_id=payload.get("ref_id", ""),
         account_id=account.id,
         type=payload.get("type", "inquiry"),
         title=title,
-        content=payload.get("content", ""),
+        content=content,
         created_by=account.id,
         priority=priority,
         sla_due_at=utcnow() + timedelta(hours=SLA_HOURS.get(priority, 24)),
@@ -146,6 +154,16 @@ async def add_ticket_comment(ticket_id: str, account: Account, content: str, vis
             raise DomainError("TICKET_NOT_FOUND", "工单不存在", 404)
         if ticket.account_id != account.id and account.primary_role == "user":
             raise DomainError("FORBIDDEN", "不能评论他人工单", 403)
+        if account.primary_role == "user":
+            from app.modules.mall import content_security
+
+            if await content_security.enabled():
+                await content_security.require_text(
+                    account.id,
+                    content,
+                    business_type="ticket_comment",
+                    business_id=ticket_id,
+                )
         if account.primary_role in {"agent", "admin"} and ticket.first_response_at is None:
             ticket.first_response_at = utcnow()
         comment = TicketComment(ticket_id=ticket_id, author_id=account.id, author_role=account.primary_role, content=content.strip(), visibility=visibility)
@@ -561,104 +579,15 @@ async def sales_funnel() -> dict[str, Any]:
 
 
 async def privacy_export(account_id: str, *, actor: Account | None = None) -> dict[str, Any]:
-    from app.modules.vision.models import ImageAnalysis
+    from app.platform.privacy.export import export_account_data
 
-
-    customer = await customer_detail(account_id, reveal_contact=True)
-    async with SessionLocal() as db:
-        sessions = (await db.execute(select(ServiceSession).where(ServiceSession.account_id == account_id))).scalars().all()
-        messages = (await db.execute(select(ServiceMessage).join(ServiceSession, ServiceMessage.session_id == ServiceSession.id).where(ServiceSession.account_id == account_id))).scalars().all()
-        candidates = (await db.execute(select(SalesCandidate).where(SalesCandidate.account_id == account_id))).scalars().all()
-        tickets = (await db.execute(select(Ticket).where(Ticket.account_id == account_id))).scalars().all()
-        comments = (await db.execute(select(TicketComment).where(TicketComment.ticket_id.in_([t.id for t in tickets])))).scalars().all() if tickets else []
-        csat = (await db.execute(select(CsatResponse).where(CsatResponse.account_id == account_id))).scalars().all()
-        notes = (await db.execute(select(Note).where(Note.account_id == account_id))).scalars().all()
-        images = (await db.execute(select(ImageAnalysis).where(ImageAnalysis.account_id == account_id))).scalars().all()
-        offline = (await db.execute(select(OfflineMessage).where(OfflineMessage.account_id == account_id))).scalars().all()
-    cursor = collection("sales_messages").find({"thread_id": f"customer:{account_id}"})
-    sales_messages = []
-    async for doc in cursor:
-        doc.pop("_id", None)
-        sales_messages.append(doc)
-    memory_cursor = collection("memory_events").find({"account_id": account_id}, {"_id": 0})
-    memory_events = await memory_cursor.to_list(length=500)
-    from app.platform import memory
-
-
-    memory_facts = await memory.facts(account_id, limit=100)
-    unified_facts = await collection("unified_facts").find({"fans_id": account_id}, {"_id": 0}).to_list(length=200)
-    if actor is not None:
-        await audit(actor.id, actor.primary_role, "privacy.export", "account", account_id)
-    return {
-        "customer": customer,
-        "service_sessions": [model_dict(x) for x in sessions],
-        "service_messages": [model_dict(x) for x in messages],
-        "sales_candidates": [model_dict(x) for x in candidates],
-        "sales_messages": sales_messages,
-        "tickets": [model_dict(x) for x in tickets],
-        "ticket_comments": [model_dict(x) for x in comments],
-        "csat_responses": [model_dict(x) for x in csat],
-        "notes": [model_dict(x) for x in notes],
-        "image_records": [model_dict(x) for x in images],
-        "offline_messages": [model_dict(x) for x in offline],
-        "memory_events": memory_events,
-        "memory_facts": memory_facts,
-        "unified_facts": unified_facts,
-    }
+    return await export_account_data(account_id, actor=actor)
 
 
 async def privacy_erase(account_id: str, confirm_token: str, actor: Account) -> dict[str, Any]:
-    from app.shared import privacy
-    from app.shared.security import redis_client
+    from app.platform.privacy.erase import erase_account_data
 
-
-    if confirm_token != f"ERASE:{account_id}":
-        raise DomainError("PRIVACY_CONFIRM_REQUIRED", "确认令牌不正确", 409)
-    thread_id = f"customer:{account_id}"
-    if not privacy._HANDLERS:
-        from app.bootstrap.purge import register_default_purge_handlers
-
-
-        register_default_purge_handlers()
-
-    # 平台侧事务：匿名化账号资料，清理工单、评价与内部笔记。
-    async with SessionLocal() as db:
-        account = await db.get(Account, account_id)
-        if not account:
-            raise DomainError("ACCOUNT_NOT_FOUND", "账号不存在", 404)
-        session_ids = list((await db.execute(select(ServiceSession.id).where(ServiceSession.account_id == account_id))).scalars().all())
-        account.email = None
-        account.phone = None
-        account.display_name = "已擦除用户"
-        account.username = f"erased_{account.id[-8:]}"
-        account.status = 0
-        profile = await db.get(CustomerProfile, account_id)
-        if profile:
-            profile.nickname = "已擦除"
-            profile.tags = []
-            profile.remark = ""
-        await db.execute(TicketComment.__table__.delete().where(TicketComment.ticket_id.in_(select(Ticket.id).where(Ticket.account_id == account_id))))
-        await db.execute(Ticket.__table__.delete().where(Ticket.account_id == account_id))
-        await db.execute(CsatResponse.__table__.delete().where(CsatResponse.account_id == account_id))
-        note_filters = [Note.account_id == account_id, Note.author_id == account_id, Note.ref_id == thread_id]
-        if session_ids:
-            note_filters.append(Note.ref_id.in_(session_ids))
-        await db.execute(Note.__table__.delete().where(or_(*note_filters)))
-        await db.commit()
-
-    # 各业务域（客服 / 销售 / 图像 / 记忆）独立清理自身数据与附件。
-    domain_report = await privacy.run_purge_handlers(account_id)
-    usage_res = await collection("llm_usage").delete_many({"account_id": account_id})
-    mfa_deleted = int(await redis_client.delete(f"mfa:recovery:{account_id}") or 0)
-
-    domain_report["llm_usage"] = usage_res.deleted_count + sum(item.get("llm_usage", 0) for item in domain_report.values() if isinstance(item, dict))
-    domain_report["redis_keys"] = mfa_deleted + sum(item.get("redis_keys", 0) for item in domain_report.values() if isinstance(item, dict))
-    domain_report["upload_files"] = {
-        "deleted": sum((item.get("upload_files") or item.get("image_files") or {}).get("deleted", 0) for item in domain_report.values() if isinstance(item, dict)),
-        "failed": sum((item.get("upload_files") or item.get("image_files") or {}).get("failed", 0) for item in domain_report.values() if isinstance(item, dict)),
-    }
-    await audit(actor.id, "admin", "privacy.erase", "account", account_id, after=domain_report)
-    return {"account_id": account_id, "erased": True, "erased_memory": domain_report}
+    return await erase_account_data(account_id, confirm_token, actor)
 
 
 async def create_note(account: Account, payload: dict[str, Any]) -> dict[str, Any]:

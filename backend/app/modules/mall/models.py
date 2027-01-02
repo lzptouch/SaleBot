@@ -16,6 +16,7 @@ from sqlalchemy import JSON, Boolean, Index, String, Text, UniqueConstraint
 from sqlalchemy.dialects.mysql import DATETIME, DECIMAL
 from sqlalchemy.orm import Mapped, mapped_column
 
+from app.platform.identity.models import AccountIdentity as MallUserAuth  # noqa: F401
 from app.shared.db import Base, TimestampMixin, gen_id, utcnow
 
 
@@ -1201,6 +1202,36 @@ class MallNotifyLog(Base, TimestampMixin):
     payload: Mapped[dict | None] = mapped_column(JSON)
 
 
+class MallContentSecurityCheck(Base, TimestampMixin):
+    """微信内容安全检查记录：文本同步结果、图片异步任务与回调状态。
+
+    ``content_hash`` 只保存文本/图片 URL 的摘要，不保存正文； ``payload`` 仅用于
+    图片审核通过后恢复待投递消息的上下文（不写入日志）。``trace_id`` 是微信
+    ``mediaCheckAsync`` 返回的异步任务号，供回调幂等定位。
+    """
+
+    __tablename__ = "mall_content_security_check"
+    id: Mapped[str] = mapped_column(String(64), primary_key=True, default=lambda: gen_id("csec"))
+    account_id: Mapped[str] = mapped_column(String(64), index=True)
+    business_type: Mapped[str] = mapped_column(String(32), default="", index=True)
+    business_id: Mapped[str] = mapped_column(String(64), default="")
+    media_type: Mapped[str] = mapped_column(String(8), default="text")
+    status: Mapped[str] = mapped_column(String(16), default="pending", index=True)
+    suggestion: Mapped[str] = mapped_column(String(16), default="")
+    label: Mapped[str] = mapped_column(String(32), default="")
+    trace_id: Mapped[str | None] = mapped_column(String(128), default=None)
+    content_hash: Mapped[str] = mapped_column(String(64), default="", index=True)
+    error: Mapped[str] = mapped_column(String(255), default="")
+    attempts: Mapped[int] = mapped_column(default=0)
+    provider_payload: Mapped[dict | None] = mapped_column(JSON)
+    payload: Mapped[dict | None] = mapped_column(JSON)
+    resolved_at: Mapped[datetime | None] = mapped_column(DATETIME(fsp=3), default=None)
+    __table_args__ = (
+        UniqueConstraint("trace_id", name="uq_mall_content_security_trace_id"),
+        Index("ix_mall_content_security_business", "business_type", "business_id"),
+    )
+
+
 class MallCronJob(Base, TimestampMixin):
     """后台任务配置：key 只接受已注册的调度器 handler 白名单。"""
 
@@ -1215,21 +1246,3 @@ class MallCronJob(Base, TimestampMixin):
     last_error: Mapped[str] = mapped_column(String(255), default="")
     run_count: Mapped[int] = mapped_column(default=0)
     fail_count: Mapped[int] = mapped_column(default=0)
-
-
-class MallUserAuth(Base, TimestampMixin):
-    """第三方账号绑定：微信小程序/公众号 openid 与 SaleBot 账号关联。"""
-
-    __tablename__ = "mall_user_auth"
-    id: Mapped[str] = mapped_column(String(64), primary_key=True, default=lambda: gen_id("muauth"))
-    account_id: Mapped[str] = mapped_column(String(64), index=True)
-    provider: Mapped[str] = mapped_column(String(32), default="wechat_mini")
-    openid: Mapped[str] = mapped_column(String(128), default="", index=True)
-    unionid: Mapped[str] = mapped_column(String(128), default="")
-    nickname: Mapped[str] = mapped_column(String(128), default="")
-    avatar: Mapped[str] = mapped_column(String(512), default="")
-    status: Mapped[str] = mapped_column(String(16), default="on")
-    __table_args__ = (
-        UniqueConstraint("provider", "openid", name="uq_mall_user_auth_provider_openid"),
-        UniqueConstraint("account_id", "provider", name="uq_mall_user_auth_account_provider"),
-    )

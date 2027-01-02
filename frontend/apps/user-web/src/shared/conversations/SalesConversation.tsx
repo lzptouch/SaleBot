@@ -5,6 +5,7 @@ import { api } from "@salebot/api-client";
 import type { Message } from "@salebot/types";
 import { ErrorMessage, MessageItem, SuccessMessage, errorText, formatTime, type AnyRecord, type MessageCard } from "../message";
 import { createDraftBinding } from "../draft";
+import { accountDraftKey } from "../localData";
 import { useUserRealtime } from "../realtime/UserRealtimeProvider";
 import { mallApi } from "../../features/mall/api";
 
@@ -113,7 +114,7 @@ export default function SalesConversation({
   useEffect(() => {
     if (!account?.id) return;
     const binding = draftRef.current!;
-    binding.switchKey(`sales:${threadId}`);
+    binding.switchKey(accountDraftKey(account.id, "sales", threadId));
     return () => binding.dispose();
   }, [account?.id, threadId]);
 

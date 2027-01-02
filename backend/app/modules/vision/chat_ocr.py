@@ -13,6 +13,7 @@ from PIL import Image
 
 from app.shared.errors import DomainError
 from app.shared.uploads import UPLOAD_DIR, sign_upload_url
+from app.shared.uploads import delete_upload_files as delete_upload_files  # noqa: F401
 from app.shared.uploads import verify_upload_signature as verify_upload_signature  # noqa: F401
 
 MAX_IMAGE_BYTES = 10 * 1024 * 1024
@@ -175,24 +176,3 @@ def image_context_text(analysis: dict[str, Any], user_text: str = "") -> str:
     elif analysis.get("analysis_error"):
         parts.append("【提示】图片结构化分析暂时不可用，请结合用户文字说明回答，必要时引导转人工客服处理。")
     return "\n".join(parts) or "请分析我上传的图片。"
-
-
-async def delete_upload_files(urls: set[str]) -> dict[str, int]:
-    """按 /uploads/ 公开 URL 安全删除本地上传文件（防目录穿越）。"""
-    from urllib.parse import urlsplit
-
-    root = UPLOAD_DIR.resolve()
-    deleted = failed = 0
-    for url in urls:
-        rel = urlsplit(url).path.removeprefix("/uploads/").strip("/")
-        if not rel:
-            continue
-        target = (root / rel).resolve()
-        try:
-            if not target.is_relative_to(root) or not target.is_file():
-                continue
-            target.unlink()
-            deleted += 1
-        except OSError:
-            failed += 1
-    return {"deleted": deleted, "failed": failed}

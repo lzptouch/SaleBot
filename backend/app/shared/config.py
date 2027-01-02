@@ -135,6 +135,17 @@ class Settings:
         default_factory=lambda: os.getenv("EXPO_PUSH_API_URL", "https://exp.host/--/api/v2/push/send")
     )
     push_http_timeout_seconds: float = field(default_factory=lambda: _float("PUSH_HTTP_TIMEOUT_SECONDS", 10.0))
+    # 微信支付 v3（小程序 JSAPI）。生产密钥只能经环境变量或密钥管理注入。
+    wechat_pay_enabled: bool = field(default_factory=lambda: _bool("WECHAT_PAY_ENABLED", False))
+    wechat_pay_appid: str = field(default_factory=lambda: os.getenv("WECHAT_PAY_APPID", ""))
+    wechat_pay_mchid: str = field(default_factory=lambda: os.getenv("WECHAT_PAY_MCHID", ""))
+    wechat_pay_serial_no: str = field(default_factory=lambda: os.getenv("WECHAT_PAY_SERIAL_NO", ""))
+    wechat_pay_private_key: str = field(default_factory=lambda: os.getenv("WECHAT_PAY_PRIVATE_KEY", ""))
+    wechat_pay_apiv3_key: str = field(default_factory=lambda: os.getenv("WECHAT_PAY_API_V3_KEY", ""))
+    wechat_pay_platform_cert: str = field(default_factory=lambda: os.getenv("WECHAT_PAY_PLATFORM_CERT", ""))
+    wechat_pay_notify_url: str = field(default_factory=lambda: os.getenv("WECHAT_PAY_NOTIFY_URL", ""))
+    wechat_pay_refund_notify_url: str = field(default_factory=lambda: os.getenv("WECHAT_PAY_REFUND_NOTIFY_URL", ""))
+    wechat_pay_timeout_seconds: float = field(default_factory=lambda: _float("WECHAT_PAY_TIMEOUT_SECONDS", 10.0))
     mfa_enforced: bool = field(default_factory=lambda: _bool("MFA_ENFORCED", False))
     mfa_enrollment_policy: str = field(
         default_factory=lambda: os.getenv("MFA_ENROLLMENT_POLICY", "admin_approval" if os.getenv("ENV") == "prod" else "open")

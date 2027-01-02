@@ -1,5 +1,5 @@
-import { HomeScreen } from "../../src/features/home/HomeScreen";
+import { MallHomeScreen } from "../../src/features/mall/MallHomeScreen";
 
-export default function HomeRoute() {
-  return <HomeScreen />;
+export default function MallHomeRoute() {
+  return <MallHomeScreen />;
 }

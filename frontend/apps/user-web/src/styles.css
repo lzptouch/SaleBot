@@ -189,3 +189,45 @@
 .mall-logistics-node.reached{opacity:1;border-left-color:#1570ef}
 .mall-logistics-dot{width:10px;height:10px;border-radius:50%;background:#cbd5e1;position:absolute;left:-6px;top:14px}
 .mall-logistics-node.reached .mall-logistics-dot{background:#1570ef}
+
+/* ===== 2027-01 商城工具栏升级 ===== */
+.mall-toolbar{
+  display:flex;
+  flex-direction:column;
+  align-items:stretch;
+  gap:10px;
+  padding:14px 16px;
+  border:1px solid #e1ebf7;
+  border-radius:18px;
+  background:linear-gradient(135deg,rgba(255,255,255,.98),rgba(248,251,255,.98));
+  box-shadow:0 12px 30px -26px rgba(37,99,235,.5);
+}
+.mall-toolbar-main{display:flex;align-items:center;gap:14px;flex-wrap:wrap}
+.mall-brand{display:inline-flex;align-items:center;gap:10px;color:#1e3a8a;font-size:17px;font-weight:800;letter-spacing:-.2px;text-decoration:none}
+.mall-brand:hover{color:#1d4ed8}
+.mall-brand-mark{display:grid;place-items:center;width:34px;height:34px;border-radius:11px;color:#fff;font-size:18px;font-weight:800;background:linear-gradient(135deg,#2563eb,#6366f1 60%,#8b5cf6);box-shadow:0 7px 16px -7px rgba(79,70,229,.62),inset 0 1px 0 rgba(255,255,255,.28)}
+.mall-toolbar .mall-search{flex:1 1 340px;min-width:200px;gap:8px}
+.mall-toolbar .mall-search .sb-input{background:#f8fbff;border-color:#e0eaf7}
+.mall-toolbar .mall-search .sb-input:focus{background:#fff}
+.mall-toolbar .mall-search .sb-button{border-radius:11px;padding-inline:18px}
+.mall-toolbar-primary{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-left:auto}
+.mall-toolbar-primary .sb-button{white-space:nowrap}
+.mall-toolbar-primary .sb-badge{margin-left:3px}
+.mall-toolbar-nav{display:flex;align-items:center;gap:7px;flex-wrap:nowrap;overflow-x:auto;padding:9px 2px 1px;border-top:1px solid #eaf0f8;scrollbar-width:thin}
+.mall-nav-pill{flex:0 0 auto;padding:7px 13px;border:1px solid #e2ebf6;border-radius:999px;background:#fff;color:#55657a;font-size:12.5px;font-weight:600;white-space:nowrap;cursor:pointer;transition:transform .15s ease,background .16s ease,border-color .16s ease,color .16s ease,box-shadow .16s ease}
+.mall-nav-pill:hover{border-color:#bfdbfe;background:#eff6ff;color:#1d4ed8;box-shadow:0 4px 12px -9px rgba(37,99,235,.55);transform:translateY(-1px)}
+.mall-nav-pill:active{transform:translateY(0)}
+.mall-carousel{aspect-ratio:3/1;height:auto;min-height:190px}
+.mall-carousel-slide img{object-position:center}
+@media(max-width:1000px){
+  .mall-toolbar-main{align-items:stretch}
+  .mall-toolbar .mall-search{order:3;flex-basis:100%}
+  .mall-brand{margin-right:auto}
+  .mall-toolbar-primary{margin-left:0}
+}
+@media(max-width:640px){
+  .mall-toolbar{padding:12px;border-radius:16px}
+  .mall-toolbar-primary{width:100%}
+  .mall-toolbar-primary .sb-button{flex:1}
+  .mall-brand-text{font-size:16px}
+}

@@ -102,9 +102,11 @@ async def sync_wechat_shipping() -> dict[str, Any]:
     for order in orders:
         key = f"wechat_ship:{order.id}"
         async with SessionLocal() as db:
-            existing = await db.scalar(select(MallNotifyLog.id).where(MallNotifyLog.idempotency_key == key))
-        if existing:
+            existing = await db.scalar(select(MallNotifyLog).where(MallNotifyLog.idempotency_key == key))
+        if existing is not None and existing.status == "sent":
             continue
+        attempts = int((existing.payload or {}).get("attempts") or 0) + 1 if existing else 1
+        result: dict[str, Any] = {}
         try:
             result = await wechat.sync_shipping_info(order)
             status, error, msg_id = "sent", "", str(result.get("provider_msg_id") or "")
@@ -114,7 +116,22 @@ async def sync_wechat_shipping() -> dict[str, Any]:
             failed += 1
         async with SessionLocal() as db:
             async with db.begin():
-                db.add(MallNotifyLog(scene="wechat_ship_sync", channel="wechat_ship", account_id=order.account_id, target=f"wechat:{order.account_id}", title="发货信息同步", content=f"订单 {order.order_no} 发货信息同步", status=status, provider_msg_id=msg_id, error=error, idempotency_key=key))
+                row = await db.scalar(select(MallNotifyLog).where(MallNotifyLog.idempotency_key == key).with_for_update())
+                if row is None:
+                    row = MallNotifyLog(
+                        scene="wechat_ship_sync",
+                        channel="wechat_ship",
+                        account_id=order.account_id,
+                        target=f"wechat:{order.account_id}",
+                        title="发货信息同步",
+                        content=f"订单 {order.order_no} 发货信息同步",
+                        idempotency_key=key,
+                    )
+                    db.add(row)
+                row.status = status
+                row.provider_msg_id = msg_id
+                row.error = error
+                row.payload = {"attempts": attempts, "mock": bool(result.get("mock"))}
     return {"synced": synced, "failed": failed}
 
 

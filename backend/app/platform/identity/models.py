@@ -8,6 +8,7 @@ from sqlalchemy import (
     JSON,
     Boolean,
     String,
+    UniqueConstraint,
 )
 from sqlalchemy.dialects.mysql import DATETIME
 from sqlalchemy.orm import Mapped, mapped_column
@@ -71,6 +72,28 @@ class CustomerProfile(Base, TimestampMixin):
     last_active_at: Mapped[datetime | None] = mapped_column(DATETIME(fsp=3))
 
 
+class AccountIdentity(Base, TimestampMixin):
+    """账号与外部渠道身份绑定。
+
+    延续既有 ``mall_user_auth`` 表以兼容已上线数据；微信小程序登录、绑定和
+    解绑由平台身份层负责，商城域只消费绑定结果（通知、支付 payer）。
+    """
+
+    __tablename__ = "mall_user_auth"
+    id: Mapped[str] = mapped_column(String(64), primary_key=True, default=lambda: gen_id("muauth"))
+    account_id: Mapped[str] = mapped_column(String(64), index=True)
+    provider: Mapped[str] = mapped_column(String(32), default="wechat_mini")
+    openid: Mapped[str] = mapped_column(String(128), default="", index=True)
+    unionid: Mapped[str] = mapped_column(String(128), default="")
+    nickname: Mapped[str] = mapped_column(String(128), default="")
+    avatar: Mapped[str] = mapped_column(String(512), default="")
+    status: Mapped[str] = mapped_column(String(16), default="on")
+    __table_args__ = (
+        UniqueConstraint("provider", "openid", name="uq_mall_user_auth_provider_openid"),
+        UniqueConstraint("account_id", "provider", name="uq_mall_user_auth_account_provider"),
+    )
+
+
 class AccountDeletionRequest(Base, TimestampMixin):
     """用户注销申请：每账号一条当前状态，7 天冷静期后由调度任务执行。
 
@@ -87,6 +110,21 @@ class AccountDeletionRequest(Base, TimestampMixin):
     completed_at: Mapped[datetime | None] = mapped_column(DATETIME(fsp=3), default=None)
     blocked_reason: Mapped[str] = mapped_column(String(255), default="")
     last_error: Mapped[str] = mapped_column(String(255), default="")
+
+
+class PrivacyConsentReceipt(Base, TimestampMixin):
+    """隐私政策同意回执：记录账号在某次安装上同意的版本与时间，不保存政策正文。"""
+
+    __tablename__ = "privacy_consent_receipt"
+    __table_args__ = (
+        UniqueConstraint("account_id", "version", "install_id", name="uq_privacy_consent_account_version_install"),
+    )
+    id: Mapped[str] = mapped_column(String(64), primary_key=True, default=lambda: gen_id("pcs"))
+    account_id: Mapped[str] = mapped_column(String(64), index=True)
+    install_id: Mapped[str] = mapped_column(String(128), default="")
+    version: Mapped[str] = mapped_column(String(64))
+    accepted_at: Mapped[datetime] = mapped_column(DATETIME(fsp=3))
+    source: Mapped[str] = mapped_column(String(16), default="mobile")
 
 
 class Role(Base, TimestampMixin):

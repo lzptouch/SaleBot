@@ -33,8 +33,8 @@ export default function TabsLayout() {
       <Tabs.Screen
         name="index"
         options={{
-          title: "首页",
-          tabBarIcon: ({ color }) => <TabGlyph glyph="首" color={color} />,
+          title: "商城",
+          tabBarIcon: ({ color }) => <TabGlyph glyph="购" color={color} />,
         }}
       />
       <Tabs.Screen
@@ -49,8 +49,7 @@ export default function TabsLayout() {
       <Tabs.Screen
         name="mall"
         options={{
-          title: "商城",
-          tabBarIcon: ({ color }) => <TabGlyph glyph="购" color={color} />,
+          href: null,
         }}
       />
       <Tabs.Screen
@@ -67,10 +66,16 @@ export default function TabsLayout() {
 const styles = StyleSheet.create({
   tabBar: {
     backgroundColor: colors.surface,
-    borderTopColor: colors.border,
+    borderTopColor: "#e7eef7",
+    borderTopWidth: 1,
     height: 64,
     paddingTop: 6,
     paddingBottom: 8,
+    shadowColor: "#0f172a",
+    shadowOpacity: 0.06,
+    shadowRadius: 12,
+    shadowOffset: { width: 0, height: -4 },
+    elevation: 12,
   },
   tabLabel: {
     fontSize: 12,
@@ -83,6 +88,15 @@ const styles = StyleSheet.create({
   badge: {
     backgroundColor: colors.primary,
     color: colors.white,
-    fontSize: 10,
+    fontSize: 9,
+    fontWeight: "700",
+    minWidth: 17,
+    height: 17,
+    lineHeight: 16,
+    paddingHorizontal: 4,
+    borderRadius: 9,
+    top: 3,
+    right: -8,
+    transform: [{ translateX: 12 }, { translateY: -2 }],
   },
 });

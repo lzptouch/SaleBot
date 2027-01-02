@@ -174,10 +174,16 @@ export function MallHomeScreen() {
                       }}
                       style={[styles.banner, { width: bannerWidth }]}
                     >
-                      {source ? <Image source={source} style={styles.bannerImage} resizeMode="cover" /> : <View style={styles.bannerFallback}><Text style={styles.bannerFallbackText}>SaleBot</Text></View>}
-                      <View style={styles.bannerCaption}>
-                        <Text style={styles.bannerTitle} numberOfLines={1}>{banner.title}</Text>
-                      </View>
+                      {source ? (
+                        <Image source={source} style={styles.bannerImage} resizeMode="cover" />
+                      ) : (
+                        <>
+                          <View style={styles.bannerFallback}><Text style={styles.bannerFallbackText}>SaleBot</Text></View>
+                          <View style={styles.bannerCaption}>
+                            <Text style={styles.bannerTitle} numberOfLines={1}>{banner.title}</Text>
+                          </View>
+                        </>
+                      )}
                     </Pressable>
                   );
                 })}
@@ -369,7 +375,7 @@ const styles = StyleSheet.create({
     gap: spacing.md,
   },
   banner: {
-    height: 138,
+    aspectRatio: 3,
     borderRadius: radii.lg,
     overflow: "hidden",
     backgroundColor: colors.subtle,

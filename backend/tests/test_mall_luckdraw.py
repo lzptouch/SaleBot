@@ -12,7 +12,7 @@ from app.modules.mall import luckdraw, points, promotion
 from app.modules.mall.models import MallLuckdrawPrize, MallLuckdrawRecord
 from app.shared.db import SessionLocal, engine
 from app.shared.errors import DomainError
-from tests.mall_phase3_helpers import cleanup, make_account, make_product, tag
+from tests.helpers.mall_phase3 import cleanup, make_account, make_product, tag
 
 
 @pytest.fixture(autouse=True)

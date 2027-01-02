@@ -297,15 +297,15 @@ async def redeliver_candidate(candidate_id: str) -> dict[str, Any]:
     return {"candidate_id": candidate_id, "delivered": ok_delivery, "status": "delivered" if ok_delivery else "approved"}
 
 
-async def send_sales_message(account: Account, text: str, request_message_id: str = "", image: dict[str, Any] | None = None) -> dict[str, Any]:
+async def send_sales_message(
+    account: Account,
+    text: str,
+    request_message_id: str = "",
+    image: dict[str, Any] | None = None,
+    content_security_verified: bool = False,
+) -> dict[str, Any]:
     request_message_id = request_message_id or gen_id("req")
-    if image:
-        from app.modules.vision.chat_ocr import image_context_text
-
-
-        text = image_context_text(image, text)
-    if not text.strip():
-        raise DomainError("VALIDATION_ERROR", "消息不能为空", 422)
+    raw_text = text
     async with SessionLocal() as db:
         existing = await db.scalar(select(SalesCandidate).where(SalesCandidate.request_message_id == request_message_id))
         if existing:
@@ -316,6 +316,67 @@ async def send_sales_message(account: Account, text: str, request_message_id: st
                 "status": existing.status,
                 "idempotent": True,
             }
+    if not content_security_verified:
+        from app.modules.mall import content_security
+
+        if await content_security.enabled():
+            thread_id = f"customer:{account.id}"
+            await content_security.require_text(
+                account.id,
+                raw_text,
+                business_type="sales_message",
+                business_id=thread_id,
+            )
+            if image:
+                check = await content_security.submit_image_check(
+                    account.id,
+                    str(image.get("url") or ""),
+                    business_type="sales_message",
+                    business_id=thread_id,
+                    context={
+                        "account_id": account.id,
+                        "thread_id": thread_id,
+                        "text": raw_text,
+                        "image": image,
+                        "request_message_id": request_message_id,
+                    },
+                )
+                if check["status"] == "risky":
+                    raise DomainError(
+                        "WECHAT_CONTENT_REJECTED",
+                        "图片未通过安全校验，请更换后重试；如有疑问请联系客服",
+                        422,
+                        {"check_id": check.get("id", "")},
+                    )
+                if check["status"] == "review":
+                    raise DomainError(
+                        "WECHAT_CONTENT_REVIEW_REQUIRED",
+                        "图片需要人工复核，暂时无法发送；如有疑问请联系客服",
+                        409,
+                        {"check_id": check.get("id", "")},
+                    )
+                if check["status"] == "error":
+                    raise DomainError("WECHAT_CONTENT_UNAVAILABLE", "图片内容安全检查暂不可用，请稍后重试", 502)
+                if check["status"] != "pass":
+                    return {
+                        "status": "moderation_pending",
+                        "pending": True,
+                        "message": None,
+                        "thread_id": thread_id,
+                        "security": {
+                            "id": check.get("id", ""),
+                            "status": check.get("status", ""),
+                            "trace_id": check.get("trace_id", ""),
+                            "mock": bool(check.get("mock")),
+                        },
+                    }
+    if image:
+        from app.modules.vision.chat_ocr import image_context_text
+
+
+        text = image_context_text(image, text)
+    if not text.strip():
+        raise DomainError("VALIDATION_ERROR", "消息不能为空", 422)
     thread = await ensure_thread(account)
     current_phase = await phase_engine.phase_of(thread["thread_id"])
     user_message = await append_sales_message(
@@ -741,8 +802,9 @@ async def purge_account_data(account_id: str) -> dict[str, Any]:
     """隐私擦除处理器：清理销售候选、Mongo 会话/消息与销售侧附件和 Redis 键。"""
     from urllib.parse import urlsplit
 
-    from app.modules.vision.chat_ocr import delete_upload_files
+    from app.modules.sales.models import SalesAppointment, SalesFollowUp, SalesQuote
     from app.shared.security import redis_client
+    from app.shared.uploads import delete_upload_files
 
 
     thread_id = f"customer:{account_id}"
@@ -752,7 +814,10 @@ async def purge_account_data(account_id: str) -> dict[str, Any]:
             if att.get("url"):
                 urls.add(att["url"])
     async with SessionLocal() as db:
-        await db.execute(SalesCandidate.__table__.delete().where(SalesCandidate.account_id == account_id))
+        candidates = (await db.execute(SalesCandidate.__table__.delete().where(SalesCandidate.account_id == account_id))).rowcount or 0
+        quotes = (await db.execute(SalesQuote.__table__.delete().where(SalesQuote.account_id == account_id))).rowcount or 0
+        followups = (await db.execute(SalesFollowUp.__table__.delete().where(SalesFollowUp.account_id == account_id))).rowcount or 0
+        appointments = (await db.execute(SalesAppointment.__table__.delete().where(SalesAppointment.account_id == account_id))).rowcount or 0
         await db.commit()
     msg_res = await collection("sales_messages").delete_many({"thread_id": thread_id})
     conv_res = await collection("conversations").delete_many({"thread_id": thread_id})
@@ -761,6 +826,10 @@ async def purge_account_data(account_id: str) -> dict[str, Any]:
         redis_deleted += int(await redis_client.delete(key) or 0)
     files_report = await delete_upload_files(urls)
     return {
+        "sales_candidates": candidates,
+        "sales_quotes": quotes,
+        "sales_followups": followups,
+        "sales_appointments": appointments,
         "sales_messages": msg_res.deleted_count,
         "conversations": conv_res.deleted_count,
         "redis_keys": redis_deleted,

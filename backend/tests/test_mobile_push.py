@@ -18,7 +18,7 @@ from app.platform.push.models import MobileDevice, MobilePushDelivery
 from app.platform.push.providers import PushProviderError
 from app.shared.db import SessionLocal
 from app.shared.errors import DomainError
-from tests.mall_phase3_helpers import make_account, tag
+from tests.helpers.mall_phase3 import make_account, tag
 
 
 def _install() -> str:

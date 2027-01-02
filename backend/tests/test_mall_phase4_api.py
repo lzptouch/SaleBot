@@ -7,7 +7,7 @@ import pytest
 from app.api import mall as user_mall_api
 from app.api.admin import mall as admin_mall_api
 from app.shared.db import engine
-from tests.mall_phase3_helpers import cleanup, make_account
+from tests.helpers.mall_phase3 import cleanup, make_account
 
 
 @pytest.fixture(autouse=True)

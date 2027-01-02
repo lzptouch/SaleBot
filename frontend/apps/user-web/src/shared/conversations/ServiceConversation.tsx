@@ -1,9 +1,11 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { Badge, Button, Card, ChatImageUploader, Empty, Spinner, Textarea } from "@salebot/ui";
+import { useAuth } from "@salebot/auth";
 import { api } from "@salebot/api-client";
 import type { Message, ServiceSession } from "@salebot/types";
 import { ErrorMessage, MessageItem, StatusBadge, SuccessMessage, errorText, formatTime, type AnyRecord } from "../message";
 import { createDraftBinding } from "../draft";
+import { accountDraftKey } from "../localData";
 import { useUserRealtime } from "../realtime/UserRealtimeProvider";
 
 export default function ServiceConversation({
@@ -19,6 +21,7 @@ export default function ServiceConversation({
   initialSessionId?: string;
   onUnreadChange?: () => void;
 }) {
+  const { account } = useAuth();
   const { subscribe, send: wsSend, status: wsStatus } = useUserRealtime();
   const [sessions, setSessions] = useState<ServiceSession[]>([]);
   const [selectedId, setSelectedId] = useState(initialSessionId);
@@ -106,8 +109,8 @@ export default function ServiceConversation({
   }, [initialSessionId]);
 
   useEffect(() => {
-    draftRef.current?.switchKey(selectedId ? `service:${selectedId}` : "");
-  }, [selectedId]);
+    draftRef.current?.switchKey(account?.id && selectedId ? accountDraftKey(account.id, "service", selectedId) : "");
+  }, [account?.id, selectedId]);
 
   useEffect(() => () => draftRef.current?.dispose(), []);
 

@@ -314,7 +314,7 @@ export default function MallMemberPage() {
           </Card>
 
           <Card title="资产流水">
-            <div className="app-list">
+            <div className="app-list asset-flow-list">
               {logs.length ? logs.map((item) => (
                 <div className="app-list-item" key={item.id}>
                   <div className="app-list-main">

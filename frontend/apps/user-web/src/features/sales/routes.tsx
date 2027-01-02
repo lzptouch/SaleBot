@@ -1,8 +1,6 @@
-import { lazy } from "react";
+import { Navigate } from "react-router-dom";
 import type { RouteObject } from "react-router-dom";
 
-const SalesPage = lazy(() => import("./pages/SalesPage"));
-
 export const salesRoutes: RouteObject[] = [
-  { path: "sales", element: <SalesPage /> },
+  { path: "sales", element: <Navigate to="/messages?tab=promotion&view=sales" replace /> },
 ];

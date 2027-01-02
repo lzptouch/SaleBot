@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { api } from "@salebot/api-client";
-import { Badge, Button, Card, Field, Input, Textarea } from "@salebot/ui";
+import { Badge, Button, Card, Field, Input, Textarea, statusText } from "@salebot/ui";
 import { ActionForm, asItems, Data, Feedback, LoadingError, Page, RecordTable, useAction, useResource } from "@salebot/ui";
 
 export default function HelpCenterPage() {
@@ -54,7 +54,7 @@ export default function HelpCenterPage() {
           columns={[
             { key: "title", label: "标题" },
             { key: "category", label: "分类" },
-            { key: "status", label: "状态", render: (row) => <Badge tone={row.status === "published" ? "green" : "default"}>{row.status}</Badge> },
+            { key: "status", label: "状态", render: (row) => <Badge tone={row.status === "published" ? "green" : "default"}>{statusText(row.status)}</Badge> },
             { key: "view_count", label: "阅读" },
             { key: "helpful_count", label: "有帮助" },
           ]}

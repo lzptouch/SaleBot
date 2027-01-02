@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { downloadFile } from "@salebot/api-client";
-import { Badge, Button, Card, DataTable, Empty, Feedback, Field, Input, Page, Textarea, formatTime, type Data } from "@salebot/ui";
+import { Badge, Button, Card, DataTable, Empty, Feedback, Field, Input, Page, Textarea, formatTime, statusText, type Data } from "@salebot/ui";
 import { platformApi } from "../platformApi";
 
 const TABS = [
@@ -103,7 +103,7 @@ function SmsPanel() {
           </div>
           <DataTable headers={["手机号", "场景", "用途", "模板", "服务商", "状态", "错误", "时间"]} rows={logs.map((row) => [
             row.mobile, row.scene, row.purpose, row.template_code, row.provider,
-            <Badge tone={row.status === "sent" ? "green" : "red"}>{row.status}</Badge>, row.error || "—", formatTime(row.created_at),
+            <Badge tone={row.status === "sent" ? "green" : "red"}>{statusText(row.status)}</Badge>, row.error || "—", formatTime(row.created_at),
           ])} />
         </Card>
       </>
@@ -150,7 +150,7 @@ function MessagePanel() {
           <Button onClick={() => void save()}>保存模板</Button>
         </div>
         <DataTable headers={["场景", "名称", "渠道", "标题", "正文", "状态", "操作"]} rows={templates.map((row) => [
-          row.scene, row.name, (row.channels ?? []).join(","), row.title, row.content, <Badge tone={row.status === "on" ? "green" : "default"}>{row.is_default ? "内置默认" : row.status}</Badge>,
+          row.scene, row.name, (row.channels ?? []).join(","), row.title, row.content, <Badge tone={row.status === "on" ? "green" : "default"}>{row.is_default ? "内置默认" : statusText(row.status)}</Badge>,
           <Button variant="secondary" onClick={() => setForm({ scene: row.scene, name: row.name ?? "", channels: row.channels ?? ["site"], title: row.title ?? "", content: row.content ?? "", status: row.status ?? "on" })}>编辑</Button>,
         ])} />
       </Card>
@@ -163,7 +163,7 @@ function MessagePanel() {
           <Button variant="secondary" onClick={() => void load()}>刷新</Button>
         </div>
         <DataTable headers={["场景", "渠道", "目标", "标题", "状态", "错误", "时间"]} rows={logs.map((row) => [
-          row.scene, row.channel, row.target || row.account_id, row.title, <Badge tone={row.status === "sent" ? "green" : row.status === "failed" ? "red" : "default"}>{row.status}</Badge>, row.error || "—", formatTime(row.created_at),
+          row.scene, row.channel, row.target || row.account_id, row.title, <Badge tone={row.status === "sent" ? "green" : row.status === "failed" ? "red" : "default"}>{statusText(row.status)}</Badge>, row.error || "—", formatTime(row.created_at),
         ])} />
       </Card>
     </div>

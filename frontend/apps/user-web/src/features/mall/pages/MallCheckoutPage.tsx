@@ -5,6 +5,7 @@ import type { CheckoutPreview, MallAddress, MallBalance } from "@salebot/types";
 import { mallApi } from "../api";
 import { MallToolbar } from "../components/MallToolbar";
 import { ErrorMessage, SuccessMessage, errorText } from "../../../shared/message";
+import { BUY_NOW_KEY } from "../../../shared/localData";
 
 const PAY_METHODS = [
   { value: "mock", label: "模拟支付（演示用，立即到账）" },
@@ -48,7 +49,7 @@ export default function MallCheckoutPage() {
     try {
       let checkoutItems: CheckoutItem[] = [];
       if (buyNow) {
-        const raw = sessionStorage.getItem("mall:buy-now");
+        const raw = sessionStorage.getItem(BUY_NOW_KEY);
         const parsed = raw ? JSON.parse(raw) as { sku_id: string; product_id?: string; quantity: number } : null;
         if (parsed?.sku_id) {
           const [prod, addrRes, bal] = await Promise.all([
@@ -160,7 +161,7 @@ export default function MallCheckoutPage() {
         setError("下单失败，请重试");
         return;
       }
-      sessionStorage.removeItem("mall:buy-now");
+      sessionStorage.removeItem(BUY_NOW_KEY);
       const paid = await mallApi.payOrder(orderId, method);
       setNotice("下单并支付成功");
       navigate(`/mall/orders/${paid.order?.id ?? orderId}`);

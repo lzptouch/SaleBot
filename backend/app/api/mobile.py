@@ -6,6 +6,7 @@ from typing import Any
 
 from fastapi import APIRouter, Depends, Request
 
+from app.platform.identity import consent
 from app.platform.identity.auth import current_account
 from app.platform.push import service as push
 from app.shared.errors import DomainError, ok
@@ -52,3 +53,19 @@ async def update_notification_preferences(payload: dict[str, Any], account=Depen
             actor_role=account.primary_role,
         )
     )
+
+
+@router.post("/privacy-consent")
+async def record_privacy_consent(payload: dict[str, Any], request: Request, account=Depends(current_account)):
+    """记录当前移动安装的隐私政策同意回执；安装标识必须与当前移动会话一致。"""
+    current_install = _require_current_mobile_install(request)
+    if str(payload.get("install_id") or "") != current_install:
+        raise DomainError("MOBILE_DEVICE_MISMATCH", "只能登记当前登录设备的隐私同意", 403)
+    result = await consent.record_consent(
+        account.id,
+        install_id=current_install,
+        version=str(payload.get("version") or ""),
+        accepted_at=payload.get("accepted_at"),
+        source=str(payload.get("source") or "mobile"),
+    )
+    return ok(result)

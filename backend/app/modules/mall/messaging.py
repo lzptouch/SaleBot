@@ -201,7 +201,14 @@ async def send_scene_message(
                 if not await mall_settings.get_setting("mall.message.wechat_enabled", False):
                     error = "微信通知渠道未启用"
                 else:
-                    result = await wechat.send_subscribe_message(account_id, title=title, content=content, page=str(params.get("page") or ""))
+                    result = await wechat.send_subscribe_message(
+                        account_id,
+                        title=title,
+                        content=content,
+                        page=str(params.get("page") or ""),
+                        scene=scene,
+                        params={**params, "title": title, "content": content},
+                    )
                     status = "sent"
                     provider_msg_id = str(result.get("provider_msg_id") or "")
                     target = f"wechat:{account_id}"

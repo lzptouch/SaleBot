@@ -91,6 +91,29 @@ jobs:
           EXPO_NO_TELEMETRY: "1"
         run: npm run build:web
 
+  miniapp:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: frontend/apps/user-miniapp
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: frontend/apps/user-miniapp/package-lock.json
+      - name: 安装小程序独立依赖
+        run: npm ci --no-audit --no-fund
+      - name: 小程序客户端单元测试
+        run: npm test
+      - name: 小程序类型检查
+        run: npm run typecheck
+      - name: 微信小程序构建
+        env:
+          TARO_APP_API_BASE_URL: "https://api.example.com"
+        run: npm run build:weapp
+
   quality-gates:
     runs-on: ubuntu-latest
     defaults:
@@ -110,5 +133,6 @@ jobs:
           uv run python scripts/check_layout_spec.py
           uv run python scripts/doc_status_sync.py
           uv run python scripts/check_eval_set.py
+          uv run python scripts/check_data_classification.py
       - name: 模块可导入性门禁
         run: uv run python scripts/check_module_imports.py

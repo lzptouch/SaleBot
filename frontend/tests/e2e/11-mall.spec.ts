@@ -4,6 +4,19 @@ import { clickButton, expectText, login, nav } from "./helpers";
 const USER_BASE = "http://localhost:5273";
 const ADMIN_BASE = "http://localhost:5276";
 
+test("用户端商城即首页，销售与客服统一收口到消息中心", async ({ page }) => {
+  await login(page, USER_BASE, "user01", "User@123456");
+  await expect(page).toHaveURL(/\/mall$/);
+  await expect(page.locator(".mall-carousel").first()).toBeVisible();
+  await expect(page.getByRole("link", { name: "首页", exact: true })).toHaveCount(0);
+  await expect(page.getByRole("link", { name: "商城", exact: true })).toHaveAttribute("aria-current", "page");
+
+  await nav(page, "消息中心");
+  await expect(page).toHaveURL(/\/messages/);
+  await expectText(page, "专属销售顾问");
+  await expectText(page, "售后客服消息");
+});
+
 test("用户端商城：浏览 → 加购 → 结算 → 支付 → 查看订单", async ({ page }) => {
   page.on("pageerror", (error) => console.log("PAGE ERROR", error.message));
   await login(page, USER_BASE, "user01", "User@123456");

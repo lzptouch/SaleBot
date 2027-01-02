@@ -7,6 +7,7 @@ import { MallProductCard } from "../components/MallProductCard";
 import { MallToolbar } from "../components/MallToolbar";
 import { FavoriteButton } from "./MallFavoritesPage";
 import { ErrorMessage, SuccessMessage, errorText } from "../../../shared/message";
+import { BUY_NOW_KEY } from "../../../shared/localData";
 
 function newViewToken(): string {
   const cryptoApi = globalThis.crypto as Crypto | undefined;
@@ -84,7 +85,7 @@ export default function MallProductDetailPage() {
     if (!skuId || !product) return;
     // 虚拟与实物都必须先落 sessionStorage：结算页 buy_now 模式只从该入口读商品，
     // 不写的话虚拟商品「立即购买」到结算页会读不到商品（既有缺陷修复）。
-    sessionStorage.setItem("mall:buy-now", JSON.stringify({ sku_id: skuId, product_id: product.id, quantity }));
+    sessionStorage.setItem(BUY_NOW_KEY, JSON.stringify({ sku_id: skuId, product_id: product.id, quantity }));
     navigate("/mall/checkout?buy_now=1");
   }
 

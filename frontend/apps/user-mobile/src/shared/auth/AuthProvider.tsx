@@ -4,6 +4,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { ApiError } from "../api/client";
 import { apiClient } from "./authClient";
 import { unregisterCurrentInstall } from "../push/device";
+import { syncPrivacyConsent } from "../privacy/syncPrivacyConsent";
 import type { Account } from "./types";
 
 type AuthStatus = "loading" | "authenticated" | "anonymous" | "error";
@@ -53,6 +54,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         setAccount(session.account);
         setPermissions(session.permissions);
         setStatus("authenticated");
+        void syncPrivacyConsent().catch(() => undefined);
       } else {
         clearAuthState();
       }
@@ -84,6 +86,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setPermissions(session.permissions);
     setRestoreError("");
     setStatus("authenticated");
+    void syncPrivacyConsent().catch(() => undefined);
   }, []);
 
   const logout = useCallback(async () => {

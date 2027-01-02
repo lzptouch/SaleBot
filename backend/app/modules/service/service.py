@@ -22,7 +22,7 @@ from app.platform import memory
 from app.platform.audit.service import audit
 from app.platform.identity.auth import account_public
 from app.shared.config import settings
-from app.shared.db import SessionLocal, iso_utc, utcnow
+from app.shared.db import SessionLocal, gen_id, iso_utc, utcnow
 from app.shared.errors import DomainError
 from app.shared.metrics import inc
 from app.shared.redis_client import redis_client
@@ -245,7 +245,15 @@ async def create_handoff(
     return task
 
 
-async def request_service_message(account: Account, session_id: str, text: str, on_delta: Any = None, image: dict[str, Any] | None = None, request_message_id: str = "") -> dict[str, Any]:
+async def request_service_message(
+    account: Account,
+    session_id: str,
+    text: str,
+    on_delta: Any = None,
+    image: dict[str, Any] | None = None,
+    request_message_id: str = "",
+    content_security_verified: bool = False,
+) -> dict[str, Any]:
     from app.shared import generation_guard
 
 
@@ -255,21 +263,93 @@ async def request_service_message(account: Account, session_id: str, text: str, 
         if replay is not None:
             return {**replay, "idempotent": True}
     try:
-        result = await _request_service_message_impl(account, session_id, text, on_delta=on_delta, image=image)
+        result = await _request_service_message_impl(
+            account,
+            session_id,
+            text,
+            on_delta=on_delta,
+            image=image,
+            request_message_id=request_message_id,
+            content_security_verified=content_security_verified,
+        )
     except Exception:
         if request_message_id:
             await generation_guard.release(request_message_id)
         raise
     if request_message_id and result.get("status") in {"succeeded", "handoff_required", "agent_connected", "queued"}:
         await generation_guard.complete(request_message_id, idem_payload, result)
+    elif request_message_id and result.get("status") == "moderation_pending":
+        # 待图片审核的消息尚未真正发送；释放幂等占位，供审核通过后的内部投递复用同一请求号。
+        await generation_guard.release(request_message_id)
     return result
 
 
-async def _request_service_message_impl(account: Account, session_id: str, text: str, on_delta: Any = None, image: dict[str, Any] | None = None) -> dict[str, Any]:
+async def _request_service_message_impl(
+    account: Account,
+    session_id: str,
+    text: str,
+    on_delta: Any = None,
+    image: dict[str, Any] | None = None,
+    request_message_id: str = "",
+    content_security_verified: bool = False,
+) -> dict[str, Any]:
     session = await get_session(session_id)
     assert_user_session(session, account)
     if session.status == "closed":
         raise DomainError("SERVICE_SESSION_CLOSED", "会话已结束", 409)
+    raw_text = text
+    if not content_security_verified:
+        from app.modules.mall import content_security
+
+        if await content_security.enabled():
+            await content_security.require_text(
+                account.id,
+                raw_text,
+                business_type="service_message",
+                business_id=session.id,
+            )
+            if image:
+                check = await content_security.submit_image_check(
+                    account.id,
+                    str(image.get("url") or ""),
+                    business_type="service_message",
+                    business_id=session.id,
+                    context={
+                        "account_id": account.id,
+                        "session_id": session.id,
+                        "text": raw_text,
+                        "image": image,
+                        "request_message_id": request_message_id or gen_id("req"),
+                    },
+                )
+                if check["status"] == "risky":
+                    raise DomainError(
+                        "WECHAT_CONTENT_REJECTED",
+                        "图片未通过安全校验，请更换后重试；如有疑问请联系客服",
+                        422,
+                        {"check_id": check.get("id", "")},
+                    )
+                if check["status"] == "review":
+                    raise DomainError(
+                        "WECHAT_CONTENT_REVIEW_REQUIRED",
+                        "图片需要人工复核，暂时无法发送；如有疑问请联系客服",
+                        409,
+                        {"check_id": check.get("id", "")},
+                    )
+                if check["status"] == "error":
+                    raise DomainError("WECHAT_CONTENT_UNAVAILABLE", "图片内容安全检查暂不可用，请稍后重试", 502)
+                if check["status"] != "pass":
+                    return {
+                        "status": "moderation_pending",
+                        "pending": True,
+                        "message": None,
+                        "security": {
+                            "id": check.get("id", ""),
+                            "status": check.get("status", ""),
+                            "trace_id": check.get("trace_id", ""),
+                            "mock": bool(check.get("mock")),
+                        },
+                    }
     if image:
         from app.modules.vision.chat_ocr import image_context_text
 
@@ -716,11 +796,12 @@ async def performance(account: Account) -> dict[str, Any]:
 
 async def purge_account_data(account_id: str) -> dict[str, Any]:
     """隐私擦除处理器：清理客服会话、消息、离线消息与客服侧图片附件。"""
-    from app.modules.vision.chat_ocr import delete_upload_files
-
+    from app.modules.service.models import AgentSessionHistory, AssignmentRecord
+    from app.shared.uploads import delete_upload_files
 
     async with SessionLocal() as db:
         session_ids = list((await db.execute(select(ServiceSession.id).where(ServiceSession.account_id == account_id))).scalars().all())
+        task_ids = list((await db.execute(select(HandoffTask.id).where(HandoffTask.account_id == account_id))).scalars().all())
         urls: set[str] = set()
         if session_ids:
             for msg in (await db.execute(select(ServiceMessage).where(ServiceMessage.session_id.in_(session_ids)))).scalars().all():
@@ -730,10 +811,24 @@ async def purge_account_data(account_id: str) -> dict[str, Any]:
             await db.execute(ServiceMessage.__table__.delete().where(ServiceMessage.session_id.in_(session_ids)))
         await db.execute(ServiceSession.__table__.delete().where(ServiceSession.account_id == account_id))
         offline_res = await db.execute(OfflineMessage.__table__.delete().where(OfflineMessage.account_id == account_id))
+        queue_deleted = 0
+        event_deleted = 0
+        assignment_deleted = 0
+        if task_ids:
+            queue_deleted = (await db.execute(QueueEntry.__table__.delete().where(QueueEntry.task_id.in_(task_ids)))).rowcount or 0
+            event_deleted = (await db.execute(HandoffEvent.__table__.delete().where(HandoffEvent.task_id.in_(task_ids)))).rowcount or 0
+            assignment_deleted = (await db.execute(AssignmentRecord.__table__.delete().where(AssignmentRecord.task_id.in_(task_ids)))).rowcount or 0
+        task_deleted = (await db.execute(HandoffTask.__table__.delete().where(HandoffTask.account_id == account_id))).rowcount or 0
+        history_deleted = (await db.execute(AgentSessionHistory.__table__.delete().where(AgentSessionHistory.account_id == account_id))).rowcount or 0
         await db.commit()
     files_report = await delete_upload_files(urls)
     return {
         "service_sessions": len(session_ids),
         "offline_messages": offline_res.rowcount,
+        "handoff_tasks": task_deleted,
+        "queue_entries": queue_deleted,
+        "handoff_events": event_deleted,
+        "assignment_records": assignment_deleted,
+        "agent_session_history": history_deleted,
         "upload_files": files_report,
     }

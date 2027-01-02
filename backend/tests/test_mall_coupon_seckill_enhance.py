@@ -13,7 +13,7 @@ from app.modules.mall import checkout, promotion, seckill
 from app.modules.mall.models import MallSeckillItem, MallSeckillSession, MallUserCoupon
 from app.shared.db import SessionLocal, engine, utcnow
 from app.shared.errors import DomainError
-from tests.mall_phase3_helpers import cleanup, make_account, make_product
+from tests.helpers.mall_phase3 import cleanup, make_account, make_product
 
 
 @pytest.fixture(autouse=True)

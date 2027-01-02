@@ -10,7 +10,7 @@ import hashlib
 import hmac
 import os
 import time
-from urllib.parse import quote
+from urllib.parse import quote, urlsplit
 
 from app.shared.config import BACKEND_DIR, settings
 
@@ -46,8 +46,28 @@ def verify_upload_signature(file_path: str, expires: int | None, sig: str) -> bo
     return hmac.compare_digest(expected, sig)
 
 
+async def delete_upload_files(urls: set[str]) -> dict[str, int]:
+    """按 /uploads/ 公开 URL 安全删除本地上传文件（防目录穿越）。"""
+    root = UPLOAD_DIR.resolve()
+    deleted = failed = 0
+    for url in urls:
+        rel = urlsplit(url).path.removeprefix("/uploads/").strip("/")
+        if not rel:
+            continue
+        target = (root / rel).resolve()
+        try:
+            if not target.is_relative_to(root) or not target.is_file():
+                continue
+            target.unlink()
+            deleted += 1
+        except OSError:
+            failed += 1
+    return {"deleted": deleted, "failed": failed}
+
+
 __all__ = [
     "UPLOAD_DIR",
+    "delete_upload_files",
     "public_base_url",
     "sign_upload_url",
     "verify_upload_signature",

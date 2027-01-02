@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from app.modules.mall import content_security as _mall_content_security  # noqa: F401 - 注册内容安全 outbox handler
 from app.modules.mall import hot as mall_hot
 from app.modules.mall import jobs as mall
 from app.modules.mall import ops as mall_ops

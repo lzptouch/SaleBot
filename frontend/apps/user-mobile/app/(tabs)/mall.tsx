@@ -1,5 +1,5 @@
-import { MallHomeScreen } from "../../src/features/mall/MallHomeScreen";
+import { Redirect } from "expo-router";
 
-export default function MallRoute() {
-  return <MallHomeScreen />;
+export default function MallAliasRoute() {
+  return <Redirect href="/(tabs)" />;
 }

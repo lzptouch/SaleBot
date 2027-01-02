@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { Badge, Button, Card, Field, Input, Page, Textarea } from "@salebot/ui";
+import { Badge, Button, Card, Field, Input, Page, Textarea, statusText } from "@salebot/ui";
 import {
   adminMallApi,
   type MallContentArticle,
@@ -88,7 +88,7 @@ function ArticlePanel() {
         {items.map((item) => (
           <div className="app-list-item" key={item.id}>
             <div className="app-list-main"><strong>{item.title}</strong><p className="app-muted">{item.category} · {item.summary || "无摘要"}</p></div>
-            <div className="app-actions"><Badge tone={item.status === "published" ? "green" : "default"}>{item.status}</Badge><Button variant="secondary" onClick={() => void toggle(item)}>{item.status === "published" ? "下线" : "发布"}</Button><Button variant="danger" onClick={() => void remove(item.id)}>删除</Button></div>
+            <div className="app-actions"><Badge tone={item.status === "published" ? "green" : "default"}>{statusText(item.status)}</Badge><Button variant="secondary" onClick={() => void toggle(item)}>{item.status === "published" ? "下线" : "发布"}</Button><Button variant="danger" onClick={() => void remove(item.id)}>删除</Button></div>
           </div>
         ))}
       </div>
@@ -113,7 +113,7 @@ function BrandPanel() {
     <Card title="品牌管理">
       <Feedback error={error} notice={notice} />
       <div className="toolbar"><Input value={name} onChange={(e) => setName(e.target.value)} placeholder="品牌名称" /><Button onClick={() => void create()}>新增品牌</Button></div>
-      <div className="app-list">{items.map((item) => <div className="app-list-item" key={item.id}><div className="app-list-main"><strong>{item.name}</strong><p className="app-muted">{item.description}</p></div><Badge tone={item.status === "on" ? "green" : "default"}>{item.status}</Badge></div>)}</div>
+      <div className="app-list">{items.map((item) => <div className="app-list-item" key={item.id}><div className="app-list-main"><strong>{item.name}</strong><p className="app-muted">{item.description}</p></div><Badge tone={item.status === "on" ? "green" : "default"}>{statusText(item.status)}</Badge></div>)}</div>
     </Card>
   );
 }
@@ -140,7 +140,7 @@ function SupplierPanel() {
         <Field label="电话"><Input value={form.phone} onChange={(e) => setForm({ ...form, phone: e.target.value })} /></Field>
         <Button onClick={() => void create()}>新增供应商</Button>
       </div>
-      <div className="app-list">{items.map((item) => <div className="app-list-item" key={item.id}><div className="app-list-main"><strong>{item.name}</strong><p className="app-muted">{item.contact || "未填联系人"} · {item.phone || "未填电话"}</p></div><Badge tone={item.status === "on" ? "green" : "default"}>{item.status}</Badge></div>)}</div>
+      <div className="app-list">{items.map((item) => <div className="app-list-item" key={item.id}><div className="app-list-main"><strong>{item.name}</strong><p className="app-muted">{item.contact || "未填联系人"} · {item.phone || "未填电话"}</p></div><Badge tone={item.status === "on" ? "green" : "default"}>{statusText(item.status)}</Badge></div>)}</div>
     </Card>
   );
 }
@@ -245,8 +245,8 @@ function AdPanel() {
         <Button onClick={() => void createAd()}>新增广告</Button>
       </div>
       <div className="app-list">
-        {positions.map((item) => <div className="app-list-item" key={item.id}><div className="app-list-main"><strong>{item.name}</strong><p className="app-muted">{item.code} · {item.scene}</p></div><Badge tone={item.status === "on" ? "green" : "default"}>{item.status}</Badge></div>)}
-        {ads.map((item) => <div className="app-list-item" key={item.id}><div className="app-list-main"><strong>{item.name}</strong><p className="app-muted">{item.position_name} · {item.image_url}</p></div><Badge tone={item.status === "on" ? "green" : "default"}>{item.status}</Badge></div>)}
+        {positions.map((item) => <div className="app-list-item" key={item.id}><div className="app-list-main"><strong>{item.name}</strong><p className="app-muted">{item.code} · {item.scene}</p></div><Badge tone={item.status === "on" ? "green" : "default"}>{statusText(item.status)}</Badge></div>)}
+        {ads.map((item) => <div className="app-list-item" key={item.id}><div className="app-list-main"><strong>{item.name}</strong><p className="app-muted">{item.position_name} · {item.image_url}</p></div><Badge tone={item.status === "on" ? "green" : "default"}>{statusText(item.status)}</Badge></div>)}
       </div>
     </Card>
   );

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { Badge, Button, Card, DataTable, Field, Input, Page } from "@salebot/ui";
+import { Badge, Button, Card, DataTable, Field, Input, Page, statusText } from "@salebot/ui";
 import { adminMallApi, type MallLuckdrawConfigAdmin, type MallLuckdrawPrizeAdmin, type MallLuckdrawRecordAdmin } from "../api";
 
 const EMPTY_PRIZE = { name: "", prize_type: "integral", value: "10", weight: "1", stock: "-1", sort_order: "0", status: "on" };
@@ -113,7 +113,7 @@ export default function MallLuckdrawAdminPage() {
           headers={["账号", "奖品", "类型", "消耗积分", "结果", "时间"]}
           rows={records.map((record) => [
             record.account_id.slice(-6), record.prize_name || "谢谢参与", record.prize_type, String(record.cost_integral),
-            <Badge key="r" tone={record.result === "none" ? "default" : "green"}>{record.result}</Badge>,
+            <Badge key="r" tone={record.result === "none" ? "default" : "green"}>{statusText(record.result)}</Badge>,
             record.created_at ? new Date(record.created_at).toLocaleString() : "-",
           ])}
         />

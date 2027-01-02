@@ -12,7 +12,7 @@ from app.modules.mall import activity, marketing, member, sign
 from app.modules.mall.models import MallPointAccount, MallSignRecord, MallSignRule
 from app.shared.db import SessionLocal, engine
 from app.shared.errors import DomainError
-from tests.mall_phase3_helpers import cleanup, make_account
+from tests.helpers.mall_phase3 import cleanup, make_account
 
 
 @pytest.fixture(autouse=True)

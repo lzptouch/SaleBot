@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { Badge, Button, Card, DataTable, Empty, Feedback, Field, Input, Page, Textarea, formatTime, type Data } from "@salebot/ui";
+import { Badge, Button, Card, DataTable, Empty, Feedback, Field, Input, Page, Textarea, formatTime, statusText, type Data } from "@salebot/ui";
 import { fulfillmentApi } from "../platformApi";
 
 const TABS = [
@@ -311,7 +311,7 @@ function AfterSalePanel() {
       <Feedback error={error} message={notice} />
       <DataTable headers={["退款单号", "售后单", "订单", "金额", "渠道", "状态", "失败原因", "尝试次数", "操作"]} rows={items.map((row) => [
         row.refund_no, row.request_id, row.order_id, `¥${Number(row.amount ?? 0).toFixed(2)}`, row.channel,
-        <Badge tone={row.status === "success" ? "green" : row.status === "failed" ? "red" : "default"}>{row.status}</Badge>,
+        <Badge tone={row.status === "success" ? "green" : row.status === "failed" ? "red" : "default"}>{statusText(row.status)}</Badge>,
         row.failure_reason || "—", row.attempts ?? 0,
         <span className="app-actions">{row.status !== "success" ? <Button variant="secondary" onClick={() => void retry(row.id)}>重试</Button> : null}{row.status !== "success" ? <Button variant="danger" onClick={() => void fail(row.id)}>标记失败</Button> : null}</span>,
       ])} />

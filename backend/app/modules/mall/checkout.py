@@ -317,6 +317,7 @@ async def pay_order(
     *,
     method: str,
     request_id: str = "",
+    payer_openid: str = "",
 ) -> dict[str, Any]:
     """支付订单：余额扣款 / 模拟渠道 / 货到付款，三条路径统一落支付流水。
 
@@ -336,10 +337,9 @@ async def pay_order(
             existing = await db.scalar(
                 select(Payment).where(
                     Payment.idempotency_key == payment_key,
-                    Payment.status == "success",
                 )
             )
-            if existing:
+            if existing and existing.status == "success":
                 return {"order": model_dict(order), "payment": model_dict(existing), "idempotent": True}
             if order.status != states.ORDER_CREATED:
                 raise DomainError(
@@ -350,6 +350,17 @@ async def pay_order(
                 )
             if order.pay_expire_at and order.pay_expire_at < utcnow():
                 raise DomainError("MALL_ORDER_EXPIRED", "订单支付已超时，请重新下单", 409)
+            if existing is not None:
+                if existing.status != "pending":
+                    raise DomainError("MALL_PAYMENT_INVALID", f"支付流水状态为 {existing.status}，不可继续支付", 409)
+                payload = existing.raw_payload or {}
+                return {
+                    "order": model_dict(order),
+                    "payment": model_dict(existing),
+                    "idempotent": True,
+                    "pending": True,
+                    "pay_params": payload.get("pay_params") if isinstance(payload, dict) else None,
+                }
 
             amount = money(order.pay_amount or order.total_amount)
 
@@ -362,7 +373,12 @@ async def pay_order(
                     ref_id=payment_key,
                 )
 
-            channel_result = await channel.create(order, amount)
+            channel_result = await channel.create(
+                order,
+                amount,
+                {"payer_openid": str(payer_openid or "").strip()},
+            )
+            channel_payload = channel_result.get("payload")
 
             # 异步渠道（微信/支付宝沙箱）：只挂 pending 流水，等验签回调推进；
             # cod 沿用既有「挂起不扣款但记成功流水」的演示语义。
@@ -380,7 +396,7 @@ async def pay_order(
                 provider_txn_id=str(channel_result.get("provider_txn_id") or ""),
                 idempotency_key=payment_key,
                 paid_at=None if pending else utcnow(),
-                raw_payload=channel_result.get("payload"),
+                raw_payload=channel_payload,
             )
             db.add(payment)
 
@@ -388,7 +404,10 @@ async def pay_order(
                 await db.flush()
                 order_data = model_dict(order)
                 payment_data = model_dict(payment)
-                return {"order": order_data, "payment": payment_data, "idempotent": False, "pending": True}
+                result = {"order": order_data, "payment": payment_data, "idempotent": False, "pending": True}
+                if isinstance(channel_payload, dict) and channel_payload.get("pay_params"):
+                    result["pay_params"] = channel_payload["pay_params"]
+                return result
 
             order.status = states.ORDER_PAID
             order.pay_method = method

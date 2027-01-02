@@ -28,7 +28,7 @@ from app.shared.errors import DomainError
 from app.shared.outbox import OutboxEvent
 from app.shared.redis_client import redis_client
 from app.shared.uploads import UPLOAD_DIR
-from tests.mall_phase3_helpers import cleanup, make_account
+from tests.helpers.mall_phase3 import cleanup, make_account
 
 
 @pytest.fixture(autouse=True)

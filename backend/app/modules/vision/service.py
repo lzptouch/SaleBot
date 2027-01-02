@@ -640,9 +640,30 @@ async def purge_account_data(account_id: str) -> dict[str, Any]:
         usage_res = await collection("llm_usage").delete_many({"trace_id": {"$in": list(trace_ids)}})
         usage_deleted = usage_res.deleted_count
 
+    annotation_deleted = 0
+    eval_case_deleted = 0
+    if image_ids:
+        annotations = await collection("vision_annotations").find(
+            {"image_id": {"$in": image_ids}}, {"annotation_id": 1, "_id": 0}
+        ).to_list(length=None)
+        annotation_ids = [str(item.get("annotation_id") or "") for item in annotations if item.get("annotation_id")]
+        eval_case_ids = [f"vision_ann_{ann_id.removeprefix('ann-')}" for ann_id in annotation_ids]
+        if annotation_ids:
+            annotation_deleted = (
+                await collection("vision_annotations").delete_many({"annotation_id": {"$in": annotation_ids}})
+            ).deleted_count
+            eval_filters: list[dict[str, Any]] = [{"annotation_id": {"$in": annotation_ids}}]
+            if eval_case_ids:
+                eval_filters.append({"id": {"$in": eval_case_ids}})
+            eval_case_deleted = (
+                await collection("eval_cases").delete_many({"$or": eval_filters})
+            ).deleted_count
+
     return {
         "image_records": len(image_ids),
         "image_files": {"deleted": files_deleted, "failed": files_failed},
         "redis_keys": redis_deleted,
         "llm_usage": usage_deleted,
+        "image_annotations": annotation_deleted,
+        "eval_cases": eval_case_deleted,
     }

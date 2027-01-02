@@ -3,6 +3,21 @@ import { Link, useNavigate } from "react-router-dom";
 import { Badge, Button, Input } from "@salebot/ui";
 import { mallApi } from "../api";
 
+const SERVICE_NAV = [
+  { label: "领券中心", to: "/mall/coupons" },
+  { label: "拼团", to: "/mall/team" },
+  { label: "砍价", to: "/mall/bargain" },
+  { label: "签到", to: "/mall/sign" },
+  { label: "抽奖", to: "/mall/luckdraw" },
+  { label: "分销", to: "/mall/distribution" },
+  { label: "提现", to: "/mall/withdraw" },
+  { label: "我的收藏", to: "/mall/favorites" },
+  { label: "会员与钱包", to: "/mall/member" },
+  { label: "退款/售后", to: "/mall/refunds" },
+  { label: "自提门店", to: "/mall/selffetch/shops" },
+  { label: "发现", to: "/mall/content" },
+];
+
 export function MallToolbar({
   keyword = "",
   onSearch,
@@ -34,29 +49,29 @@ export function MallToolbar({
 
   return (
     <div className="mall-toolbar">
-      <Link to="/mall" className="mall-brand">SaleBot 优选商城</Link>
-      <form className="mall-search" onSubmit={submit}>
-        <Input value={text} onChange={(e) => setText(e.target.value)} placeholder="搜索商品、规格或关键词" aria-label="搜索商品" />
-        <Button type="submit">搜索</Button>
-      </form>
-      <div className="app-actions">
-        {action}
-        <Button variant="secondary" onClick={() => navigate("/mall/coupons")}>领券中心</Button>
-        <Button variant="secondary" onClick={() => navigate("/mall/team")}>拼团</Button>
-        <Button variant="secondary" onClick={() => navigate("/mall/bargain")}>砍价</Button>
-        <Button variant="secondary" onClick={() => navigate("/mall/sign")}>签到</Button>
-        <Button variant="secondary" onClick={() => navigate("/mall/luckdraw")}>抽奖</Button>
-        <Button variant="secondary" onClick={() => navigate("/mall/distribution")}>分销</Button>
-        <Button variant="secondary" onClick={() => navigate("/mall/withdraw")}>提现</Button>
-        <Button variant="secondary" onClick={() => navigate("/mall/favorites")}>我的收藏</Button>
-        <Button variant="secondary" onClick={() => navigate("/mall/member")}>会员与钱包</Button>
-        <Button variant="secondary" onClick={() => navigate("/mall/refunds")}>退款/售后</Button>
-        <Button variant="secondary" onClick={() => navigate("/mall/selffetch/shops")}>自提门店</Button>
-        <Button variant="secondary" onClick={() => navigate("/mall/content")}>发现</Button>
-        <Button variant="secondary" onClick={() => navigate("/mall/orders")}>我的订单</Button>
-        <Button variant="secondary" onClick={() => navigate("/mall/cart")}>
-          购物车 {cartCount > 0 ? <Badge tone="orange">{cartCount}</Badge> : null}
-        </Button>
+      <div className="mall-toolbar-main">
+        <Link to="/mall" className="mall-brand">
+          <span className="mall-brand-mark" aria-hidden="true">S</span>
+          <span className="mall-brand-text">SaleBot 优选商城</span>
+        </Link>
+        <form className="mall-search" onSubmit={submit}>
+          <Input value={text} onChange={(e) => setText(e.target.value)} placeholder="搜索商品、规格或关键词" aria-label="搜索商品" />
+          <Button type="submit">搜索</Button>
+        </form>
+        <div className="mall-toolbar-primary">
+          {action}
+          <Button variant="secondary" onClick={() => navigate("/mall/orders")}>我的订单</Button>
+          <Button onClick={() => navigate("/mall/cart")} aria-label={cartCount > 0 ? `购物车，${cartCount} 件商品` : "购物车"}>
+            购物车 {cartCount > 0 ? <Badge tone="orange">{cartCount}</Badge> : null}
+          </Button>
+        </div>
+      </div>
+      <div className="mall-toolbar-nav" role="navigation" aria-label="商城服务">
+        {SERVICE_NAV.map((item) => (
+          <button type="button" className="mall-nav-pill" key={item.to} onClick={() => navigate(item.to)}>
+            {item.label}
+          </button>
+        ))}
       </div>
     </div>
   );

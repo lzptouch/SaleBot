@@ -14,8 +14,8 @@ from sqlalchemy import func, select, update
 from sqlalchemy.exc import IntegrityError
 
 from app.bootstrap.models import Order, OrderItem, Product
-from app.modules.mall import states
-from app.modules.mall.models import MallReview, MallReviewImage
+from app.modules.mall import content_security, states
+from app.modules.mall.models import MallContentSecurityCheck, MallReview, MallReviewImage
 from app.platform import compliance as compliance_engine
 from app.shared.db import SessionLocal, gen_id, utcnow
 from app.shared.errors import DomainError
@@ -42,6 +42,18 @@ async def _sync_product_rating(db, product_id: str) -> None:
     product.review_count = int(count or 0)
 
 
+async def _validate_review_target(db, account_id: str, order_id: str, order_item_id: str) -> tuple[Order, OrderItem]:
+    order = await db.get(Order, order_id)
+    if not order or order.account_id != account_id:
+        raise DomainError("MALL_ORDER_NOT_FOUND", "订单不存在", 404)
+    if order.status != states.ORDER_COMPLETED:
+        raise DomainError("MALL_ORDER_NOT_REVIEWABLE", "订单完成后才能评价", 409)
+    item = await db.get(OrderItem, order_item_id)
+    if not item or item.order_id != order.id:
+        raise DomainError("VALIDATION_ERROR", "订单明细不存在", 404)
+    return order, item
+
+
 async def create_review(account_id: str, order_id: str, payload: dict[str, Any]) -> dict[str, Any]:
     """对已完成订单的指定明细创建评价。"""
     order_item_id = str(payload.get("order_item_id") or "").strip()
@@ -62,44 +74,126 @@ async def create_review(account_id: str, order_id: str, payload: dict[str, Any])
     if len(content) > 1000:
         raise DomainError("VALIDATION_ERROR", "评价内容不能超过 1000 字", 422)
 
+    review_id = gen_id("rev")
+    report = compliance_engine.classify(content)
+    security_enabled = await content_security.enabled()
+    text_result: dict[str, Any] | None = None
+    text_ok = True
+    local_ok = not report.get("blocked")
+
+    # 先校验归属/订单状态，避免为无效请求调用微信接口。
     async with SessionLocal() as db:
-        async with db.begin():
-            order = await db.get(Order, order_id)
-            if not order or order.account_id != account_id:
-                raise DomainError("MALL_ORDER_NOT_FOUND", "订单不存在", 404)
-            if order.status != states.ORDER_COMPLETED:
-                raise DomainError("MALL_ORDER_NOT_REVIEWABLE", "订单完成后才能评价", 409)
-            item = await db.get(OrderItem, order_item_id)
-            if not item or item.order_id != order.id:
-                raise DomainError("VALIDATION_ERROR", "订单明细不存在", 404)
-            report = compliance_engine.classify(content)
-            review = MallReview(
-                id=gen_id("rev"),
-                order_id=order.id,
-                order_item_id=item.id,
-                product_id=item.product_id,
-                sku_id=item.sku_id or "",
-                account_id=account_id,
-                rating=rating,
-                content=content,
-                images=json_value(clean_images) if clean_images else None,
-                status=REVIEW_PENDING if report.get("blocked") else REVIEW_VISIBLE,
+        await _validate_review_target(db, account_id, order_id, order_item_id)
+
+    if security_enabled and local_ok:
+        text_result = await content_security.check_text(
+            account_id,
+            content,
+            business_type="review",
+            business_id=review_id,
+            scene=2,
+            local_rules=False,
+        )
+        if text_result["suggestion"] == "risky":
+            raise DomainError(
+                "WECHAT_CONTENT_REJECTED",
+                "评价内容未通过安全校验，请修改后重试；如有疑问请联系客服",
+                422,
+                {"check_id": text_result.get("check_id", "")},
             )
-            db.add(review)
-            try:
-                await db.flush()
-            except IntegrityError:
-                raise DomainError("MALL_REVIEW_DUPLICATE", "该商品已评价过", 409) from None
-            for index, image_url in enumerate(clean_images):
-                db.add(
-                    MallReviewImage(
-                        review_id=review.id,
-                        url=image_url,
-                        sort_order=index,
-                    )
+        text_ok = text_result["suggestion"] == "pass"
+    elif security_enabled and not local_ok:
+        # 保留既有语义：本地规则命中拦截的评价进入待人工复核，而不是直接拒绝。
+        text_ok = False
+
+    if security_enabled and clean_images:
+        try:
+            for image_url in clean_images:
+                await content_security.submit_image_check(
+                    account_id,
+                    image_url,
+                    business_type="review_image",
+                    business_id=review_id,
+                    scene=2,
+                    context={
+                        "review_id": review_id,
+                        "text_ok": text_ok,
+                        "local_ok": local_ok,
+                        "text_suggestion": (text_result or {}).get("suggestion", ""),
+                    },
                 )
-            await _sync_product_rating(db, item.product_id)
-            return model_dict(review)
+        except Exception:
+            await content_security.discard_checks("review_image", review_id)
+            raise
+
+    try:
+        async with SessionLocal() as db:
+            async with db.begin():
+                order, item = await _validate_review_target(db, account_id, order_id, order_item_id)
+                if security_enabled:
+                    if clean_images:
+                        rows = list(
+                            (
+                                await db.execute(
+                                    select(MallContentSecurityCheck)
+                                    .where(
+                                        MallContentSecurityCheck.business_type == "review_image",
+                                        MallContentSecurityCheck.business_id == review_id,
+                                    )
+                                    .order_by(
+                                        MallContentSecurityCheck.created_at,
+                                        MallContentSecurityCheck.id,
+                                    )
+                                )
+                            )
+                            .scalars()
+                            .all()
+                        )
+                        status = content_security.review_status_from_checks(rows)
+                    else:
+                        status = REVIEW_PENDING if (not text_ok or not local_ok) else REVIEW_VISIBLE
+                    if status == REVIEW_HIDDEN:
+                        raise DomainError(
+                            "WECHAT_CONTENT_REJECTED",
+                            "评价图片未通过安全校验，请更换后重试；如有疑问请联系客服",
+                            422,
+                        )
+                else:
+                    status = REVIEW_PENDING if report.get("blocked") else REVIEW_VISIBLE
+                review = MallReview(
+                    id=review_id,
+                    order_id=order.id,
+                    order_item_id=item.id,
+                    product_id=item.product_id,
+                    sku_id=item.sku_id or "",
+                    account_id=account_id,
+                    rating=rating,
+                    content=content,
+                    images=json_value(clean_images) if clean_images else None,
+                    status=status,
+                )
+                db.add(review)
+                try:
+                    await db.flush()
+                except IntegrityError:
+                    raise DomainError("MALL_REVIEW_DUPLICATE", "该商品已评价过", 409) from None
+                for index, image_url in enumerate(clean_images):
+                    db.add(
+                        MallReviewImage(
+                            review_id=review.id,
+                            url=image_url,
+                            sort_order=index,
+                        )
+                    )
+                await _sync_product_rating(db, item.product_id)
+                data = model_dict(review)
+    except Exception:
+        if security_enabled and clean_images:
+            await content_security.discard_checks("review_image", review_id)
+        raise
+    if security_enabled and clean_images:
+        await content_security.resolve_review_status(review_id)
+    return data
 
 
 async def list_product_reviews(product_id: str, *, page: int = 1, page_size: int = 10) -> dict[str, Any]:

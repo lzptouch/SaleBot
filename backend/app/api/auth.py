@@ -7,7 +7,7 @@ from fastapi import APIRouter, Depends, Request, Response
 from fastapi.responses import JSONResponse
 
 from app.bootstrap.models import Account, CustomerProfile
-from app.platform.identity import lifecycle, mobile_auth
+from app.platform.identity import lifecycle, mobile_auth, wechat_mini
 from app.platform.identity.auth import (
     account_public,
     clear_auth_cookies,
@@ -26,6 +26,69 @@ from app.shared.errors import DomainError, ok
 from app.shared.redis_client import redis_client
 
 router = APIRouter(prefix="/api/v1/auth", tags=["认证"])
+
+
+@router.post("/wechat/mini/login")
+async def wechat_mini_login(payload: dict[str, Any], response: Response):
+    """微信 code 快捷登录；未绑定返回绑定票据，已启用 MFA 返回 MFA 票据。"""
+    response.headers["Cache-Control"] = "no-store"
+    await wechat_mini.ensure_production_safe()
+    return ok(
+        await wechat_mini.login(
+            str(payload.get("code") or ""),
+            str(payload.get("device_id") or payload.get("install_id") or ""),
+        )
+    )
+
+
+@router.post("/wechat/mini/bind")
+async def wechat_mini_bind(payload: dict[str, Any], request: Request, response: Response):
+    """将当前微信绑定到已有 SaleBot 账号，成功后直接签发移动会话。"""
+    response.headers["Cache-Control"] = "no-store"
+    await wechat_mini.ensure_production_safe()
+    return ok(
+        await wechat_mini.bind(
+            str(payload.get("bind_token") or ""),
+            str(payload.get("identifier") or ""),
+            str(payload.get("password") or ""),
+            str(payload.get("mfa_code") or ""),
+            str(payload.get("device_id") or payload.get("install_id") or ""),
+            request,
+        )
+    )
+
+
+@router.post("/wechat/mini/mfa")
+async def wechat_mini_mfa(payload: dict[str, Any], response: Response):
+    """完成微信快捷登录的 MFA 步骤。"""
+    response.headers["Cache-Control"] = "no-store"
+    return ok(
+        await wechat_mini.verify_mfa(
+            str(payload.get("mfa_token") or ""),
+            str(payload.get("mfa_code") or ""),
+            str(payload.get("device_id") or payload.get("install_id") or ""),
+        )
+    )
+
+
+@router.get("/wechat/mini/binding")
+async def wechat_mini_binding(account: Account = Depends(current_account)):
+    """当前账号的小程序微信绑定摘要（openid 打码）。"""
+    return ok({"binding": await wechat_mini.binding_info(account.id)})
+
+
+@router.post("/wechat/mini/unbind")
+async def wechat_mini_unbind(payload: dict[str, Any], request: Request, response: Response, account: Account = Depends(current_account)):
+    """解绑当前账号的小程序微信身份，必须重新验证密码与已启用的 MFA。"""
+    response.headers["Cache-Control"] = "no-store"
+    return ok(
+        await wechat_mini.unbind(
+            account,
+            str(payload.get("password") or ""),
+            str(payload.get("mfa_code") or ""),
+            request,
+        )
+    )
 
 
 @router.post("/mobile/login")

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState, type FormEvent, type ReactNode } from
 import { api } from "@salebot/api-client";
 import type { Message } from "@salebot/types";
 import { Badge, Button, Card, DataTable, Empty, Field, Input, Spinner, Textarea } from "./index";
+import { statusText } from "./format";
 
 export type Data = Record<string, any>;
 export type Column = { key: string; label: string; render?: (row: Data) => ReactNode };
@@ -84,15 +85,89 @@ export function LoadingError({ loading, error }: { loading: boolean; error: stri
   return null;
 }
 
+const STATUS_DANGER = new Set(["high", "critical", "rejected", "block", "blocked", "disabled", "failed", "revoked", "cancelled", "expired", "offline", "error"]);
+const STATUS_WARNING = new Set(["pending", "medium", "urgent", "waiting", "processing", "running", "connecting", "degraded"]);
+const STATUS_GOOD = new Set(["approved", "delivered", "completed", "resolved", "enabled", "pass", "published", "active", "online", "success", "settled", "ready", "connected", "paid", "accepted", "closed"]);
+const STATUS_KEYS = new Set(["status", "state", "risk_level", "verdict"]);
+
+const JSON_KEY_LABELS: Record<string, string> = {
+  total: "总数", count: "数量", items: "条目", message: "说明", success: "是否成功",
+  status: "状态", state: "状态", risk_level: "风险等级", verdict: "结论",
+  enabled: "是否启用", active: "启用", online: "在线", name: "名称",
+  created_at: "创建时间", updated_at: "更新时间", finished_at: "完成时间",
+  started_at: "开始时间", account_id: "账号编号", candidate_id: "候选编号",
+  order_id: "订单编号", order_no: "订单号", session_id: "会话编号",
+  thread_id: "线程编号", ticket_id: "工单编号", image_id: "图像编号",
+  score: "得分", rate: "比例", ratio: "比例", avg_csat: "平均满意度",
+  users: "用户总数", agents: "客服坐席", reviewers: "审核员",
+  service_sessions: "客服会话", active_sessions: "活跃会话",
+  candidates: "销售候选", pending_candidates: "待审候选", open_tickets: "未结工单",
+  auto_approved: "自动通过", auto_rate: "自动通过率", qa_total: "质检总数",
+  qa_pass: "质检通过", qa_pass_rate: "质检通过率",
+};
+
 export function Status({ value }: { value: unknown }) {
   const status = String(value ?? "unknown");
-  const danger = ["high", "critical", "rejected", "block", "blocked", "disabled", "failed", "revoked"].includes(status) || value === 0;
-  const good = ["approved", "delivered", "completed", "resolved", "enabled", "pass", "published", "active", "online"].includes(status) || value === 1;
-  return <Badge tone={danger ? "red" : good ? "green" : "default"}>{status}</Badge>;
+  const key = status.toLowerCase();
+  const danger = STATUS_DANGER.has(key) || value === 0;
+  const warning = STATUS_WARNING.has(key);
+  const good = STATUS_GOOD.has(key) || value === 1;
+  return <Badge tone={danger ? "red" : warning ? "orange" : good ? "green" : "default"}>{statusText(status)}</Badge>;
 }
 
-export function Json({ value }: { value: unknown }) {
+function JsonScalar({ name, value }: { name: string; value: unknown }) {
+  if (typeof value === "boolean") return <span className={`sb-json-bool ${value ? "is-true" : "is-false"}`}>{value ? "是" : "否"}</span>;
+  if (value === null || value === undefined || value === "") return <span className="sb-json-null">—</span>;
+  const text = String(value);
+  if (typeof value === "string" && /^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}/.test(value)) {
+    return <time dateTime={value}>{time(value)}</time>;
+  }
+  if (STATUS_KEYS.has(name) && typeof value === "string") return <Status value={value} />;
+  return <span>{text}</span>;
+}
+
+export function Json({ value, compact = false }: { value: unknown; compact?: boolean }) {
   if (value === null || value === undefined || value === "") return <Empty>暂无记录</Empty>;
+  const wrapperClass = `sb-json${compact ? " sb-json-compact" : ""}`;
+  if (Array.isArray(value)) {
+    return (
+      <div className={wrapperClass}>
+        <div className="sb-json-array-summary"><strong>{value.length}</strong> 条记录</div>
+        {value.length > 0 && (
+          <details className="sb-json-details">
+            <summary>查看原始 JSON</summary>
+            <pre className="json-view">{JSON.stringify(value, null, 2)}</pre>
+          </details>
+        )}
+      </div>
+    );
+  }
+  if (typeof value === "object") {
+    const entries = Object.entries(value as Data);
+    const scalarEntries = entries.filter(([, item]) => item === null || item === undefined || ["string", "number", "boolean"].includes(typeof item));
+    const nestedCount = entries.length - scalarEntries.length;
+    return (
+      <div className={wrapperClass}>
+        {scalarEntries.length > 0 && (
+          <dl className="sb-json-kv">
+            {scalarEntries.map(([key, item]) => (
+              <div className="sb-json-kv-item" key={key}>
+                <dt title={key}>{JSON_KEY_LABELS[key] ?? key}</dt>
+                <dd><JsonScalar name={key} value={item} /></dd>
+              </div>
+            ))}
+          </dl>
+        )}
+        {nestedCount > 0 && <p className="sb-json-nested">另有 {nestedCount} 项嵌套数据</p>}
+        {entries.length > 0 && (
+          <details className="sb-json-details">
+            <summary>查看原始 JSON</summary>
+            <pre className="json-view">{JSON.stringify(value, null, 2)}</pre>
+          </details>
+        )}
+      </div>
+    );
+  }
   return <pre className="json-view">{JSON.stringify(value, null, 2)}</pre>;
 }
 

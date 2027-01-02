@@ -15,6 +15,7 @@ import hmac
 from decimal import Decimal
 from typing import Any, Protocol
 
+from app.modules.mall.wechat_pay import WechatPayChannel
 from app.shared.config import settings
 from app.shared.db import gen_id
 from app.shared.errors import DomainError
@@ -43,7 +44,7 @@ class PaymentChannel(Protocol):
 
     code: str
 
-    async def create(self, order: Any, amount: Decimal) -> dict[str, Any]:
+    async def create(self, order: Any, amount: Decimal, context: dict[str, Any] | None = None) -> dict[str, Any]:
         """创建渠道支付单，返回渠道单号与待支付信息。"""
 
     async def query(self, provider_txn_id: str) -> dict[str, Any]:
@@ -61,7 +62,7 @@ class BalanceChannel:
 
     code = "balance"
 
-    async def create(self, order: Any, amount: Decimal) -> dict[str, Any]:
+    async def create(self, order: Any, amount: Decimal, context: dict[str, Any] | None = None) -> dict[str, Any]:
         return {"provider_txn_id": "", "pending": False}
 
     async def query(self, provider_txn_id: str) -> dict[str, Any]:
@@ -79,7 +80,7 @@ class MockChannel:
 
     code = "mock"
 
-    async def create(self, order: Any, amount: Decimal) -> dict[str, Any]:
+    async def create(self, order: Any, amount: Decimal, context: dict[str, Any] | None = None) -> dict[str, Any]:
         return {
             "provider_txn_id": f"mock_{gen_id('')[-16:]}",
             "pending": False,
@@ -101,7 +102,7 @@ class CodChannel:
 
     code = "cod"
 
-    async def create(self, order: Any, amount: Decimal) -> dict[str, Any]:
+    async def create(self, order: Any, amount: Decimal, context: dict[str, Any] | None = None) -> dict[str, Any]:
         return {"provider_txn_id": "", "pending": True}
 
     async def query(self, provider_txn_id: str) -> dict[str, Any]:
@@ -120,7 +121,7 @@ class _SandboxGatewayChannel:
     code = "gateway"
     prefix = "gw"
 
-    async def create(self, order: Any, amount: Decimal) -> dict[str, Any]:
+    async def create(self, order: Any, amount: Decimal, context: dict[str, Any] | None = None) -> dict[str, Any]:
         return {
             "provider_txn_id": f"{self.prefix}_{gen_id('')[-16:]}",
             "pending": True,
@@ -153,14 +154,16 @@ CHANNELS: dict[str, PaymentChannel] = {
     CodChannel.code: CodChannel(),
     WechatChannel.code: WechatChannel(),
     AlipayChannel.code: AlipayChannel(),
+    WechatPayChannel.code: WechatPayChannel(),
 }
 
 PAY_METHODS = tuple(CHANNELS.keys())
 
 
 def get_channel(method: str) -> PaymentChannel:
+    if settings.env == "prod" and method in {"mock", "wechat", "alipay"}:
+        raise DomainError("MALL_PAYMENT_SANDBOX_FORBIDDEN", f"生产环境禁止使用沙箱或模拟支付渠道：{method}", 409)
     channel = CHANNELS.get(method)
     if not channel:
         raise DomainError("MALL_PAYMENT_FAILED", f"不支持的支付方式：{method}", 422)
     return channel
-

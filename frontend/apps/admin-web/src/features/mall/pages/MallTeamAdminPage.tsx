@@ -23,6 +23,13 @@ const EMPTY_FORM = {
   per_user_limit: "0",
 };
 
+const FOUND_STATUS: Record<string, string> = {
+  open: "拼团中",
+  success: "已成团",
+  failed: "已失败",
+  expired: "已过期",
+};
+
 export default function MallTeamAdminPage() {
   const [activities, setActivities] = useState<MallTeamAdminActivity[]>([]);
   const [founds, setFounds] = useState<MallTeamFoundAdmin[]>([]);
@@ -121,7 +128,7 @@ export default function MallTeamAdminPage() {
             found.leader_account_id.slice(-6),
             `${found.joined}/${found.need}`,
             `${found.paid_count ?? 0} / ${found.pending_count ?? 0}`,
-            <Badge key="s" tone={found.status === "success" ? "green" : found.status === "open" ? "blue" : "default"}>{found.status}</Badge>,
+            <Badge key="s" tone={found.status === "success" ? "green" : found.status === "open" ? "blue" : "default"}>{FOUND_STATUS[found.status] ?? found.status}</Badge>,
             new Date(found.expire_at).toLocaleString(),
             found.status === "open" ? <Button key="c" variant="danger" onClick={() => void closeFound(found)}>关闭并退款</Button> : "-",
           ])}

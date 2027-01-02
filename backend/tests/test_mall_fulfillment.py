@@ -31,7 +31,7 @@ from app.modules.mall.models import (
 from app.shared.db import SessionLocal
 from app.shared.errors import DomainError
 from app.shared.outbox import OutboxEvent
-from tests.mall_phase3_helpers import cleanup, make_account, make_product
+from tests.helpers.mall_phase3 import cleanup, make_account, make_product
 
 
 @pytest.fixture(autouse=True)

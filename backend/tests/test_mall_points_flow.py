@@ -8,7 +8,7 @@ from app.bootstrap.models import Account
 from app.modules.mall import points
 from app.modules.mall.models import MallPointAccount, MallPointFlow
 from app.shared.db import SessionLocal
-from tests.mall_phase3_helpers import make_account, tag
+from tests.helpers.mall_phase3 import make_account, tag
 
 
 async def test_list_point_flows_uses_ledger_columns() -> None:

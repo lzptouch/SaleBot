@@ -1,8 +1,6 @@
-import { lazy } from "react";
+import { Navigate } from "react-router-dom";
 import type { RouteObject } from "react-router-dom";
 
-const ServicePage = lazy(() => import("./pages/ServicePage"));
-
 export const serviceRoutes: RouteObject[] = [
-  { path: "service", element: <ServicePage /> },
+  { path: "service", element: <Navigate to="/messages?tab=service" replace /> },
 ];

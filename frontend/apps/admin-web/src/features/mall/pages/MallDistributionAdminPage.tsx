@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { Badge, Button, Card, DataTable, Field, Input, Page, formatTime } from "@salebot/ui";
+import { Badge, Button, Card, DataTable, Field, Input, Page, formatTime, statusText } from "@salebot/ui";
 import { downloadFile } from "@salebot/api-client";
 import {
   adminMallApi,
@@ -66,7 +66,7 @@ function ApplicationPanel() {
         headers={["账号", "状态", "申请说明", "审核备注", "提交时间", "操作"]}
         rows={items.map((item) => [
           item.account?.username ?? item.account_id,
-          <Badge key="s" tone={item.status === "approved" ? "green" : item.status === "pending" ? "orange" : "default"}>{item.status}</Badge>,
+          <Badge key="s" tone={item.status === "approved" ? "green" : item.status === "pending" ? "orange" : "default"}>{statusText(item.status)}</Badge>,
           item.note || "-",
           item.reviewer_note || "-",
           item.created_at ? formatTime(item.created_at) : "-",

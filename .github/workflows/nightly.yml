@@ -31,7 +31,7 @@ jobs:
           uv run python -m scripts.api_smoke
           uv run python -m scripts.ws_smoke
           uv run python -m scripts.image_smoke
-          uv run python tests/mall_e2e_smoke.py
+          uv run python -m scripts.mall_e2e_smoke
       - name: 停止后端与 RAG 桩
         if: always()
         run: |
